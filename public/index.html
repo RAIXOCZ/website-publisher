@@ -265,6 +265,17 @@ claude mcp add --transport http freepages.dev <span class="mcp-url">https://free
     </form>
   </dialog>
 
+  <dialog class="dialog glass overwrite-dialog" id="zip-dialog" aria-labelledby="zip-title">
+    <form method="dialog">
+      <h2 id="zip-title" data-i18n="zip.title">Rozbalit soubor .zip?</h2>
+      <p id="zip-text"></p>
+      <div class="dialog-actions">
+        <button class="btn" value="keep" id="zip-keep" data-i18n="zip.keep">Nahrát jako soubor</button>
+        <button class="btn btn-primary" value="extract" id="zip-extract" data-i18n="zip.extract">Rozbalit jako web</button>
+      </div>
+    </form>
+  </dialog>
+
   <template id="my-row">
     <article class="site-card glass">
       <div>

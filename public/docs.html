@@ -46,7 +46,7 @@
         <p>Pokud nahrajete složku, která obsahuje jen jednu další složku (třeba <code>muj-web/dist/…</code>), zveřejní se automaticky její obsah.</p>
 
         <h2>Nahrání .zip souboru</h2>
-        <p>Místo složky můžete nahrát jeden soubor <code>.zip</code>. Po nahrání se rozbalí a zveřejní stejně jako složka. Hodí se pro velké weby nebo prohlížeče, které neumí nahrávat složky.</p>
+        <p>Místo složky můžete nahrát jeden soubor <code>.zip</code>. Po přidání se zeptáme, zda ho rozbalit a zveřejnit stejně jako složku, nebo ho nahrát jako soubor ke stažení. Hodí se pro velké weby nebo prohlížeče, které neumí nahrávat složky.</p>
 
         <h2>Účet a přihlášení</h2>
         <ul>
@@ -72,7 +72,7 @@ curl -H "Authorization: Bearer $FREEPAGES_TOKEN" \
      <span class="api-example">…</span></pre>
         <ul>
           <li><code>name</code>: název webu. Bez <code>overwrite=1</code> dostane web při obsazeném názvu příponu, s ním nahradí váš existující web.</li>
-          <li><code>f</code>: soubory. Jeden <code>.zip</code> se rozbalí; více souborů pošlete jako dvojice <code>-F p=cesta/soubor.html -F f=@soubor.html</code> (cesta <code>p</code> vždy před souborem).</li>
+          <li><code>f</code>: soubory. Jeden <code>.zip</code> se rozbalí (s <code>-F unzip=0</code> zůstane jako soubor); více souborů pošlete jako dvojice <code>-F p=cesta/soubor.html -F f=@soubor.html</code> (cesta <code>p</code> vždy před souborem).</li>
           <li><code>preview=1</code>: místo zveřejnění vytvoří 5minutový náhled; adresa je v odpovědi. Nový náhled vašeho účtu smaže ten předchozí.</li>
           <li>Odpověď je JSON s adresou webu (<code>url</code>). Chyby vrací <code>{"error": "…"}</code> s HTTP kódem 4xx.</li>
           <li>Ke kterému účtu klíč patří, vrátí <code>GET /api/whoami</code> se stejnou hlavičkou: e-mail, jméno, název klíče, počet webů a využité úložiště.</li>
@@ -160,7 +160,7 @@ claude mcp add --transport http freepages.dev <span class="mcp-url">…/mcp</spa
         <p>If you upload a folder that only contains one other folder (for example <code>my-site/dist/…</code>), its contents are published automatically.</p>
 
         <h2>Uploading a .zip file</h2>
-        <p>Instead of a folder you can upload a single <code>.zip</code> file. It is extracted and published just like a folder. Handy for large sites or browsers that cannot upload folders.</p>
+        <p>Instead of a folder you can upload a single <code>.zip</code> file. When you add it, you are asked whether to extract it and publish it just like a folder, or upload it as a file to download. Handy for large sites or browsers that cannot upload folders.</p>
 
         <h2>Account and signing in</h2>
         <ul>
@@ -186,7 +186,7 @@ curl -H "Authorization: Bearer $FREEPAGES_TOKEN" \
      <span class="api-example">…</span></pre>
         <ul>
           <li><code>name</code>: the site name. Without <code>overwrite=1</code> a taken name gets a suffix; with it, your existing site is replaced.</li>
-          <li><code>f</code>: files. A single <code>.zip</code> is extracted; send several files as pairs <code>-F p=path/file.html -F f=@file.html</code> (the path <code>p</code> always before the file).</li>
+          <li><code>f</code>: files. A single <code>.zip</code> is extracted (with <code>-F unzip=0</code> it stays a file); send several files as pairs <code>-F p=path/file.html -F f=@file.html</code> (the path <code>p</code> always before the file).</li>
           <li><code>preview=1</code>: creates a 5-minute preview instead of publishing; its address is in the response. A new preview of your account deletes the previous one.</li>
           <li>The response is JSON with the site's address (<code>url</code>). Errors return <code>{"error": "…"}</code> with a 4xx HTTP status.</li>
           <li><code>GET /api/whoami</code> with the same header tells which account the key belongs to: e-mail, name, key name, number of sites and storage used.</li>

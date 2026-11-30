@@ -236,7 +236,7 @@ function openApi() {
       '/sites': {
         post: {
           summary: 'Publish or update a site',
-          description: 'Multipart upload. Send one .zip (it is extracted), or several files as pairs: a "p" field with the path, then an "f" file.',
+          description: 'Multipart upload. Send one .zip (it is extracted unless unzip is "0"), or several files as pairs: a "p" field with the path, then an "f" file.',
           requestBody: {
             required: true,
             content: {
@@ -247,6 +247,7 @@ function openApi() {
                     name: { type: 'string', description: 'Site name (lowercase letters, digits, hyphens). A taken name gets a suffix unless overwrite=1.' },
                     overwrite: { type: 'string', enum: ['1'], description: 'Replace your existing site of that name.' },
                     preview: { type: 'string', enum: ['1'], description: `Create a ${config.PREVIEW_MINUTES}-minute preview instead.` },
+                    unzip: { type: 'string', enum: ['0'], description: 'Keep a single uploaded .zip as a file instead of extracting it.' },
                     p: { type: 'string', description: 'Path of the next file, e.g. css/style.css' },
                     f: { type: 'string', format: 'binary', description: 'A file, or a single .zip' },
                   },

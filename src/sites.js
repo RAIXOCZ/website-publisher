@@ -314,6 +314,7 @@ function receiveFiles(req, raw, budget, uploaded, { append = false } = {}) {
  * Reads a multipart upload into a temporary folder. Fields (all optional):
  *   name, overwrite ("1"), password, email, firstName, lastName, preview ("1"),
  *   exact ("1": paths are final, do not unwrap a single top folder),
+ *   unzip ("0": keep a lone .zip as a file instead of extracting it),
  *   base (site to copy kept files from) and keep (JSON [{ path, from }]),
  *   then pairs of p (relative path) + f (file), or just files.
  */
@@ -356,6 +357,7 @@ async function parseUpload(req) {
       overwrite: flag(fields.overwrite),
       preview: flag(fields.preview),
       exact: flag(fields.exact),
+      unzip: fields.unzip !== '0' && fields.unzip !== 'false',
       password: fields.password || '',
       email: fields.email || '',
       firstName: fields.firstName || '',
@@ -489,7 +491,7 @@ async function assemble(upload, { baseDir = null } = {}) {
 
   let content = raw;
   let fallbackName = uploaded[0] && uploaded[0].length > 1 ? uploaded[0][0] : '';
-  if (uploaded.length === 1 && !keep.length && /\.zip$/i.test(uploaded[0].at(-1))) {
+  if (fields.unzip !== false && uploaded.length === 1 && !keep.length && /\.zip$/i.test(uploaded[0].at(-1))) {
     fallbackName = uploaded[0].at(-1);
     content = path.join(work, 'zip');
     await fsp.mkdir(content);

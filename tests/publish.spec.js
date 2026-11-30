@@ -172,9 +172,26 @@ test.describe('signed in', () => {
   test('"Přidat soubory" with a .zip publishes its contents', async ({ page, request }) => {
     const name = unique('zip');
     await page.locator('#name').fill(name);
-    await pickAndPublish(page, page.locator('#pick-files'), FIXTURES.zip);
+    await pick(page, page.locator('#pick-files'), FIXTURES.zip);
+    await expect(page.locator('#zip-dialog')).toBeVisible();
+    await page.locator('#zip-extract').click();
+    await page.locator('#publish').click();
     await expect(page.locator('#result-title')).toHaveText(`Web ${name} je online`);
     expect(await (await request.get(`/${name}/`)).text()).toContain('Zipped site');
+  });
+
+  test('a .zip can be published as a file instead of being extracted', async ({ page, request }) => {
+    const name = unique('zipfile');
+    await page.locator('#name').fill(name);
+    await pick(page, page.locator('#pick-files'), FIXTURES.zip);
+    await expect(page.locator('#zip-text')).toContainText('zipped-site.zip');
+    await page.locator('#zip-keep').click();
+    await expect(row(page, 'zipped-site.zip')).toBeVisible();
+    await page.locator('#publish').click();
+    await expect(page.locator('#result-title')).toHaveText(`Web ${name} je online`);
+    const res = await request.get(`/${name}/zipped-site.zip`);
+    expect(res.status()).toBe(200);
+    expect((await res.body()).subarray(0, 2).toString()).toBe('PK');
   });
 
   test('dropping a .zip file onto the drop zone publishes it', async ({ page, request }) => {
@@ -188,6 +205,7 @@ test.describe('signed in', () => {
       return dt;
     }, zip);
     await page.dispatchEvent('#dropzone', 'drop', { dataTransfer });
+    await page.locator('#zip-extract').click();
     await expect(page.locator('.tree-file')).toHaveText(/dropped\.zip/);
     await page.locator('#publish').click();
     await expect(page.locator('#result-title')).toHaveText(`Web ${name} je online`);

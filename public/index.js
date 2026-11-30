@@ -252,10 +252,25 @@ async function addFolder(files, dest = '', label = files[0]?.path.split('/')[0])
   await putFiles(files.map(({ path, file }) => ({ path: joinPath(dest, asRoot ? strip(path) : path), file })));
 }
 
+// Asks whether a lone .zip should be extracted as the site or kept as a file.
+function askZip(name) {
+  const dialog = $('#zip-dialog');
+  $('#zip-text').textContent = t('zip.text', { name });
+  dialog.returnValue = '';
+  dialog.showModal();
+  $('#zip-extract').focus();
+  return new Promise((resolve) => {
+    dialog.addEventListener('close', () => resolve(dialog.returnValue === 'keep' ? 'keep' : 'extract'), { once: true });
+  });
+}
+
 async function addFiles(files, dest = '') {
   if (!files.length) return;
-  if (state.files.length === 0) prefillName(files.length === 1 && /\.zip$/i.test(files[0].name) ? files[0].name : '');
-  await putFiles(files.map((file) => ({ path: joinPath(dest, file.name), file })));
+  const emptyTree = state.files.length === 0 && state.emptyDirs.size === 0;
+  const loneZip = emptyTree && !dest && files.length === 1 && /\.zip$/i.test(files[0].name);
+  const unzip = loneZip && (await askZip(files[0].name)) === 'extract';
+  if (state.files.length === 0) prefillName(loneZip ? files[0].name : '');
+  await putFiles(files.map((file) => ({ path: joinPath(dest, file.name), file, ...(unzip ? { unzip: true } : {}) })));
 }
 
 // Replaces everything inside folder `dir` ('' = the whole site) with a picked folder's contents.
@@ -767,6 +782,7 @@ $('#preview').addEventListener('click', async () => {
     preview: true,
     replacePreview: state.lastPreview || '', // the old preview is deleted right away
     exact: Boolean(state.edit),
+    unzip: shouldUnzip(files),
     base: state.edit?.name || '',
     password: state.edit?.password || '',
     partBytes: state.config.partBytes,
@@ -802,6 +818,9 @@ function setStage(stage) {
   els.name.disabled = stage === 'upload' || Boolean(state.edit);
   renderStaged();
 }
+
+// A lone .zip is extracted on the server only when the visitor chose so.
+const shouldUnzip = (files) => files.length === 1 && Boolean(files[0].unzip);
 
 async function publish() {
   els.error.hidden = true;
@@ -881,6 +900,7 @@ async function upload(files, name, { replace = false, password = '', base = '', 
     base,
     identity,
     exact: Boolean(state.edit),
+    unzip: shouldUnzip(files),
     partBytes: state.config.partBytes, // the admin: big uploads go in parts
     onProgress: (p) => {
       const pct = Math.round(p * 100);
