@@ -283,6 +283,11 @@ api.get('/config', (req, res) => res.json(clientConfig(req)));
 // Anyone may report a site (DSA art. 16). The admin gets an e-mail, the
 // reporter a confirmation (when they left an address).
 const reportTimes = new Map();
+// Whether an address can be reported, for the form while it is filled in.
+api.get('/reports/site', (req, res) => {
+  const site = reports.findSite(String(req.query.url || '').slice(0, 2000));
+  res.json(site ? { exists: true, name: site.name, url: sites.siteUrl(site.name) } : { exists: false, error: t(langOf(req), 'report.siteNotFound') });
+});
 api.post('/reports', json, async (req, res) => {
   const ip = ipOf(req);
   const { data, error } = reports.validate(req.body);
@@ -820,6 +825,39 @@ admin.post('/reports/:id/close', async (req, res) => {
     await sendMail(req, { to: closed.reporter_email, kind: 'reportDecision', params: { url: closed.url, id: closed.id, resolution: closed.resolution, contact: config.ABUSE_EMAIL } });
   }
   res.json({ report: reports.publicReport(closed) });
+});
+// Deletes the reported site and puts a page saying why at its address (the
+// name stays blocked). The owner and the reporter get the reason by e-mail.
+admin.post('/reports/:id/take-down', async (req, res) => {
+  const report = adminReport(req, res);
+  if (!report) return;
+  const site = report.site_id && sites.siteById(report.site_id);
+  if (!site || site.purged_at) return fail(req, res, 404, 'siteNotFound');
+  const reasonCs = String(req.body?.reasonCs || '').trim().slice(0, 4000);
+  const reasonEn = String(req.body?.reasonEn || '').trim().slice(0, 4000);
+  if (!reasonCs) return fail(req, res, 400, 'report.reasonMissing');
+  await sites.takeDown(site, { reasonCs, reasonEn, reportId: report.id, ip: ipOf(req) });
+  const owner = site.user_id && accounts.userById(site.user_id);
+  if (owner && !owner.deleted_at) {
+    await sendMail(req, {
+      to: owner.email, kind: 'measure', userId: owner.id,
+      params: { measure: mail.measureText('cs', 'siteDeleted', { name: site.name }), reason: reasonCs, contact: config.ABUSE_EMAIL, terms: `${config.PUBLIC_URL}/podminky` },
+    });
+  }
+  const closed = report.status === 'open' ? reports.close(report, `Web ${site.name} jsme smazali. Důvod: ${reasonCs}`) : report;
+  if (report.status === 'open') {
+    accounts.audit('report.closed', { siteId: site.id, siteName: site.name, ip: ipOf(req), detail: { report: report.id } });
+    if (closed.reporter_email) {
+      await sendMail(req, { to: closed.reporter_email, kind: 'reportDecision', params: { url: closed.url, id: closed.id, resolution: closed.resolution, contact: config.ABUSE_EMAIL } });
+    }
+  }
+  res.json({ report: reports.publicReport(closed) });
+});
+admin.post('/sites/:id/lift-takedown', (req, res) => {
+  const site = adminSite(req, res);
+  if (!site) return;
+  sites.liftTakedown(site.name, { ip: ipOf(req) });
+  res.json({ ok: true });
 });
 admin.post('/reports/:id/reopen', (req, res) => {
   const report = adminReport(req, res);

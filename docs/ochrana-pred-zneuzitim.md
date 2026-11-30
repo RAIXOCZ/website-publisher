@@ -103,9 +103,14 @@ na záložce **Nahlášení** (s červeným počtem otevřených).
    hned.
 2. Tlačítkem **Soubory** se podívejte na obsah.
 3. Rozhodněte:
-   - **Nezákonné / v rozporu s podmínkami:** v řádku nahlášení ⋯ → **Smazat**
-     (můžete napsat odůvodnění majiteli), pak **Vyřídit** s textem typu
-     „Web jsme smazali.“
+   - **Nezákonné / v rozporu s podmínkami:** v řádku nahlášení klikněte na
+     **Smazat a zobrazit důvod**. Napíšete důvod česky (a volitelně anglicky).
+     Web se smaže, na jeho adrese bude stránka „Tento web byl odstraněn /
+     This site has been removed“ s důvodem a název už nikdo nepoužije.
+     Majitel i oznamovatel dostanou důvod e-mailem a nahlášení se samo vyřídí.
+     Kdybyste se spletl, v záložce Weby (Zobrazit smazané) je u webu
+     ⋯ → **Uvolnit adresu**.
+     Bez stránky o smazání jde web smazat přes ⋯ → **Jen smazat**.
    - **V pořádku:** rovnou **Vyřídit** s textem typu „Obsah podle nás neporušuje
      zákon ani podmínky, proto jsme ho ponechali.“
 4. Text z **Vyřídit** odejde oznamovateli e-mailem (pokud zadal e-mail).
@@ -146,8 +151,9 @@ na záložce **Nahlášení** (s červeným počtem otevřených).
 - Oznamovatel dostane e-mail s potvrzením přijetí a později s rozhodnutím.
 - Admin dostane e-mail o každém nahlášení s odkazem do administrace.
 - Administrace: záložka **Nahlášení** (otevřená / vyřízená), tlačítko **Soubory**
-  pro prohlížení obsahu webu, smazání webu s odůvodněním a **Vyřídit**
-  se zprávou oznamovateli.
+  pro prohlížení obsahu webu, **Smazat a zobrazit důvod** (stránka o smazání
+  v CZ i EN, název zablokovaný) a **Vyřídit** se zprávou oznamovateli.
+- Nahlásit jde jen existující web: formulář adresu ověřuje už při psaní.
 - Vyřízená nahlášení se po 3 letech samy smažou (tak to stojí v zásadách).
 - Ze stránky webu se dá odkázat přímo na formulář s vyplněnou adresou:
   `https://freepages.dev/nahlasit?site=nazev-webu`.

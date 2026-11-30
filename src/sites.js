@@ -56,7 +56,31 @@ function validateName(name) {
   if (RESERVED.has(name) || name.startsWith(PREVIEW_PREFIX) || `${name}.${config.SITE_DOMAIN}` === config.APP_HOSTNAME) {
     return 'nameReserved';
   }
+  if (takedownFor(name)) return 'nameTakenDown';
   return null;
+}
+
+/* ---------- removed sites (a page says why; the name stays blocked) ---------- */
+
+const takedownFor = (name) => one('SELECT * FROM takedowns WHERE name = ?', name);
+
+// Deletes the site and puts a page saying why at its address.
+async function takeDown(site, { reasonCs, reasonEn = '', reportId = null, ip }) {
+  if (!site.deleted_at) await softDelete(site, { by: 'admin', ip });
+  run(
+    `INSERT INTO takedowns (name, reason_cs, reason_en, site_id, report_id, created_at) VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(name) DO UPDATE SET reason_cs = excluded.reason_cs, reason_en = excluded.reason_en, site_id = excluded.site_id, report_id = excluded.report_id`,
+    site.name, reasonCs, reasonEn || null, site.id, reportId, now(),
+  );
+  accounts.audit('site.taken_down', { userId: site.user_id, siteId: site.id, siteName: site.name, ip, detail: { reason: reasonCs } });
+}
+
+// The address is free again (the site stays deleted).
+function liftTakedown(name, { ip }) {
+  const row = takedownFor(name);
+  if (!row) return;
+  run('DELETE FROM takedowns WHERE name = ?', name);
+  accounts.audit('site.takedown_lifted', { siteId: row.site_id, siteName: name, ip });
 }
 
 const siteDir = (name) => path.join(config.SITES_DIR, name);
@@ -768,6 +792,7 @@ const adminSite = (row) => ({
   deletedBy: row.deleted_by,
   purgeAfter: row.purge_after,
   owner: row.user_id ? { id: row.user_id, email: row.owner_email, firstName: row.owner_first, lastName: row.owner_last } : null,
+  takenDown: Boolean(row.deleted_at && takedownFor(row.name)?.site_id === row.id),
 });
 
 /**
@@ -898,6 +923,9 @@ module.exports = {
   previewRoot,
   previewUrl,
   listFiles,
+  takedownFor,
+  takeDown,
+  liftTakedown,
   siteRoot,
   softDelete,
   purgeSite,

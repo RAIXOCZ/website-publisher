@@ -148,6 +148,17 @@ CREATE TABLE IF NOT EXISTS reports (
 );
 CREATE INDEX IF NOT EXISTS reports_status ON reports(status, id);
 
+-- Addresses of sites the admin removed: they show a page saying why (in
+-- Czech and English) and nobody can publish under the name again.
+CREATE TABLE IF NOT EXISTS takedowns (
+  name TEXT PRIMARY KEY,
+  reason_cs TEXT NOT NULL,
+  reason_en TEXT,
+  site_id INTEGER,
+  report_id INTEGER,
+  created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS ip_whitelist (
   ip TEXT PRIMARY KEY,
   note TEXT NOT NULL DEFAULT '',

@@ -15,6 +15,26 @@ function contactRules() {
   $('#report-contact-hint').textContent = t(anonymous ? 'report.contactHintOptional' : 'report.contactHint');
 }
 form.category.addEventListener('change', contactRules);
+
+// Only published sites can be reported: the address is checked as it is typed.
+async function checkSite() {
+  const box = $('#report-site');
+  const url = form.url.value.trim();
+  if (!url) {
+    box.hidden = true;
+    return false;
+  }
+  const result = await api(`/reports/site?${new URLSearchParams({ url })}`).catch(() => null);
+  if (form.url.value.trim() !== url) return false; // typed on meanwhile; a newer check follows
+  box.hidden = !result;
+  if (!result) return true; // let the server decide
+  box.className = `report-site ${result.exists ? 'ok' : 'bad'}`;
+  box.textContent = result.exists ? t('report.siteFound', { name: result.name }) : result.error;
+  return result.exists;
+}
+form.url.addEventListener('input', debounce(checkSite, 400));
+form.url.addEventListener('change', checkSite);
+if (form.url.value) checkSite();
 contactRules();
 prepareTurnstile().catch(() => {});
 
@@ -22,6 +42,7 @@ form.addEventListener('submit', async (e) => {
   e.preventDefault();
   const alert = $('.alert', form);
   alert.hidden = true;
+  if (form.url.value.trim() && !(await checkSite())) return form.url.focus();
   const button = $('button[type=submit]', form);
   button.disabled = true;
   try {

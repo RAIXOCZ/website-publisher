@@ -125,6 +125,19 @@
         </div>
       </div>
 
+      <dialog class="dialog glass takedown-dialog" id="takedown-dialog" aria-labelledby="takedown-title">
+        <form method="dialog" id="takedown-form">
+          <h2 id="takedown-title"></h2>
+          <p class="muted" data-i18n="admin.takedownText">Web smažeme a na jeho adrese bude stránka (česky i anglicky), že byl odstraněn, s tímto důvodem. Pod tímto názvem pak už nikdo nic nezveřejní. Důvod dostane e-mailem majitel i oznamovatel.</p>
+          <label class="labeled"><span data-i18n="admin.takedownCs">Důvod česky</span><textarea name="reasonCs" rows="3" maxlength="4000" required data-i18n-placeholder="admin.takedownCsExample" placeholder="Phishing: stránka napodobovala přihlášení do banky."></textarea></label>
+          <label class="labeled"><span data-i18n="admin.takedownEn">Důvod anglicky (nepovinné, jinak se použije český)</span><textarea name="reasonEn" rows="3" maxlength="4000" data-i18n-placeholder="admin.takedownEnExample" placeholder="Phishing: the page imitated a bank login."></textarea></label>
+          <div class="dialog-actions">
+            <button class="btn" value="cancel" formnovalidate data-i18n="cancel">Zrušit</button>
+            <button class="btn btn-danger-solid" value="ok" data-i18n="admin.takedownOk">Smazat a zobrazit důvod</button>
+          </div>
+        </form>
+      </dialog>
+
       <dialog class="dialog glass files-dialog" id="files-dialog" aria-labelledby="files-title">
         <div class="dialog-head">
           <div>

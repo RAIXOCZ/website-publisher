@@ -85,7 +85,12 @@ function siteRow(site) {
   // An edit button and history; the rest is under "⋯", delete last.
   // "Delete permanently" is offered only once a site is deleted.
   let actions;
-  if (site.deletedAt) actions = [button(t('preview.button'), 'preview', 'btn-accent'), button(t('admin.files'), 'files'), button(t('admin.history'), 'audit'), moreMenu([[t('admin.purge'), 'purge', 'btn-danger']])];
+  if (site.takenDown) $('.site-name', tr).insertAdjacentHTML('beforeend', `<span class="chip">${t('admin.takenDownChip')}</span>`);
+  if (site.deletedAt) {
+    const more = site.takenDown ? [[t('admin.liftTakedown'), 'lift'], '-'] : [];
+    more.push([t('admin.purge'), 'purge', 'btn-danger']);
+    actions = [button(t('preview.button'), 'preview', 'btn-accent'), button(t('admin.files'), 'files'), button(t('admin.history'), 'audit'), moreMenu(more)];
+  }
   else {
     const more = [[t('row.rename'), 'rename']];
     if (!site.owner) more.push([t('row.newPw'), 'password']);
@@ -139,6 +144,10 @@ $('#site-rows').addEventListener('click', async (e) => {
       if (reason === null) return;
       await api(`/admin/sites/${site.id}/delete`, { method: 'POST', json: { reason } });
       toast(t('admin.deleted', { name }));
+    } else if (el.dataset.action === 'lift') {
+      if (!(await uiConfirm(t('admin.liftConfirm', { name }), { title: t('admin.liftTakedown'), ok: t('admin.liftTakedown') }))) return;
+      await api(`/admin/sites/${site.id}/lift-takedown`, { method: 'POST' });
+      toast(t('admin.lifted', { name }));
     } else if (el.dataset.action === 'purge') {
       if (!(await uiConfirm(t('admin.purgeSiteConfirm'), { title: t('admin.purgeTitle', { name }), ok: t('admin.purge'), danger: true }))) return;
       await api(`/admin/sites/${site.id}/purge`, { method: 'POST' });
@@ -199,11 +208,13 @@ function reportRow(report) {
   }
   $('code', cell(tr, 1)).textContent = report.ip || '';
   const actions = [];
+  if (report.site?.takenDown) $('.site-name', tr).insertAdjacentHTML('beforeend', `<span class="chip">${t('admin.takenDownChip')}</span>`);
+  if (report.site && !report.site.deletedAt) actions.push(button(t('admin.takedown'), 'take-down', 'btn-danger'));
   if (report.status === 'open') actions.push(button(t('admin.reportClose'), 'close', 'btn-accent'));
   if (report.site) actions.push(button(t('admin.files'), 'files'));
   const more = [];
   if (report.status === 'closed') more.push([t('admin.reportReopen'), 'reopen']);
-  if (report.site && !report.site.deletedAt) more.push([t('row.delete'), 'delete-site', 'btn-danger']);
+  if (report.site && !report.site.deletedAt) more.push([t('admin.deleteOnly'), 'delete-site', 'btn-danger']);
   if (more.length) actions.push(moreMenu(more));
   cell(tr, 2).innerHTML = `<div class="actions-wrap">${actions.join('')}</div>`;
   return tr;
@@ -221,6 +232,11 @@ $('#report-rows').addEventListener('click', async (e) => {
       if (resolution === null) return;
       await api(`/admin/reports/${report.id}/close`, { method: 'POST', json: { resolution } });
       toast(t('admin.reportClosedToast'));
+    } else if (el.dataset.action === 'take-down') {
+      const reasons = await askTakedown(report.site.name);
+      if (!reasons) return;
+      await api(`/admin/reports/${report.id}/take-down`, { method: 'POST', json: reasons });
+      toast(t('admin.takenDown', { name: report.site.name }));
     } else if (el.dataset.action === 'reopen') {
       await api(`/admin/reports/${report.id}/reopen`, { method: 'POST' });
     } else if (el.dataset.action === 'delete-site') {
@@ -235,6 +251,23 @@ $('#report-rows').addEventListener('click', async (e) => {
     uiError(err);
   }
 });
+
+// The reasons (Czech, optional English) for removing a site, or null.
+function askTakedown(name) {
+  const dialog = $('#takedown-dialog');
+  const form = $('#takedown-form');
+  form.reset();
+  $('#takedown-title').textContent = t('admin.takedownTitle', { name });
+  dialog.returnValue = '';
+  dialog.showModal();
+  form.reasonCs.focus();
+  return new Promise((resolve) => {
+    dialog.addEventListener('close', () => {
+      const reasonCs = form.reasonCs.value.trim();
+      resolve(dialog.returnValue === 'ok' && reasonCs ? { reasonCs, reasonEn: form.reasonEn.value.trim() } : null);
+    }, { once: true });
+  });
+}
 
 /* ---------- users ---------- */
 

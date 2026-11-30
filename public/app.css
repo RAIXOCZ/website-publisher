@@ -981,6 +981,13 @@ textarea:focus { border-color: var(--teal-2); box-shadow: 0 0 0 4px var(--ring);
 .report-when { margin: 2px 0 0; }
 .report-text { white-space: pre-line; overflow-wrap: anywhere; margin: 6px 0 0; font-size: 14px; }
 @media (max-width: 640px) { .report { padding: 20px; } .report .row { flex-wrap: wrap; } }
+.takedown-dialog { width: min(560px, calc(100vw - 32px)); }
+.takedown-dialog h2 { margin: 0 0 8px; font-size: 22px; }
+.takedown-dialog form { display: grid; gap: 14px; }
+.takedown-dialog p { margin: 0; }
+.report-site { margin: -6px 0 0; font-size: 14px; }
+.report-site.ok { color: var(--accent); }
+.report-site.bad { color: var(--danger); font-weight: 500; }
 .dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
 .dialog-head h2 { margin: 0; font-size: 22px; }
 .dialog-head p { margin: 4px 0 0; }

@@ -51,11 +51,10 @@ function siteNameFrom(input) {
   return '';
 }
 
-// The site a report is about: the live one, else the latest deleted one.
+// The published site a report is about, or null: only live sites can be reported.
 function findSite(input) {
   const name = siteNameFrom(input);
-  if (!name) return null;
-  return sites.activeSite(name) || one('SELECT * FROM sites WHERE name = ? AND purged_at IS NULL ORDER BY id DESC LIMIT 1', name);
+  return name ? sites.activeSite(name) : null;
 }
 
 /** Checks a sent form. Returns { data } or { error } (a key of src/i18n.js). */
@@ -66,6 +65,7 @@ function validate(body) {
   const name = clean(body?.name, 160);
   const email = clean(body?.email, 254).toLowerCase();
   if (!url) return { error: 'report.urlMissing' };
+  if (!findSite(url)) return { error: 'report.siteNotFound' };
   if (!category) return { error: 'report.categoryMissing' };
   if (explanation.length < 10) return { error: 'report.explanationMissing' };
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { error: 'emailInvalid' };
@@ -79,7 +79,7 @@ function create({ url, category, explanation, name, email }, { ip }) {
   const { lastInsertRowid } = run(
     `INSERT INTO reports (created_at, site_id, site_name, url, category, explanation, reporter_name, reporter_email, ip)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    now(), site?.id ?? null, site?.name ?? (siteNameFrom(url) || null), url, category, explanation, name || null, email || null, ip,
+    now(), site?.id ?? null, site?.name ?? null, url, category, explanation, name || null, email || null, ip,
   );
   return byId(Number(lastInsertRowid));
 }
@@ -102,7 +102,7 @@ function publicReport(row) {
     resolution: row.resolution,
     siteName: row.site_name,
     site: site && !site.purged_at
-      ? { ...sites.publicSite(site), deletedAt: site.deleted_at, ownerId: site.user_id }
+      ? { ...sites.publicSite(site), deletedAt: site.deleted_at, ownerId: site.user_id, takenDown: Boolean(site.deleted_at && sites.takedownFor(site.name)?.site_id === site.id) }
       : null,
   };
 }
@@ -141,4 +141,4 @@ function cleanup() {
   run("DELETE FROM reports WHERE status = 'closed' AND closed_at < ?", new Date(Date.now() - 3 * 365 * 24 * 3600_000).toISOString());
 }
 
-module.exports = { cleanup, CATEGORIES, categoryLabel, siteNameFrom, validate, create, byId, publicReport, listPage, countOpen, close, reopen };
+module.exports = { cleanup, findSite, CATEGORIES, categoryLabel, siteNameFrom, validate, create, byId, publicReport, listPage, countOpen, close, reopen };

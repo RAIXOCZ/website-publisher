@@ -39,6 +39,8 @@ a{color:var(--accent);text-decoration:underline;text-underline-offset:3px;text-d
 .btn.primary{color:#fff;background:#0f766e;border-color:transparent}
 .btn.primary:hover{background:#115e59}
 main:has(.files){max-width:680px}
+hr{margin:22px 0;border:0;border-top:1px solid var(--line)}
+b{color:var(--ink)}
 .path{margin:-4px 0 14px}
 .path code{display:inline-block;padding:3px 10px;border-radius:8px;background:var(--line);font-size:14px}
 .files{margin:18px 0 0;padding:6px;list-style:none;border:1px solid var(--line);border-radius:10px}
@@ -129,6 +131,21 @@ async function listing(req, res, dir, urlPath, siteName) {
   res.type('html').send(page(lang, `${siteName}${urlPath}`, body, { actions: [], help: false }));
 }
 
+// The page at the address of a removed site, in both languages.
+function takenDown(res, name, row) {
+  const reason = (text) => escapeHtml(text).replace(/\n/g, '<br>');
+  const app = config.PUBLIC_URL;
+  const body = `<h1>Tento web byl odstraněn</h1>
+<p>Web <code>${escapeHtml(name)}</code> smazal provozovatel služby freepages.dev, protože porušoval zákon nebo <a href="${escapeHtml(app)}/podminky">podmínky použití</a>.</p>
+<p><b>Důvod:</b> ${reason(row.reason_cs)}</p>
+<hr>
+<h1 lang="en">This site has been removed</h1>
+<p lang="en">The site <code>${escapeHtml(name)}</code> was removed by the operator of freepages.dev for breaking the law or the <a href="${escapeHtml(app)}/terms">terms of use</a>.</p>
+<p lang="en"><b>Reason:</b> ${reason(row.reason_en || row.reason_cs)}</p>`;
+  res.set({ 'Cache-Control': 'no-cache', 'X-Robots-Tag': 'noindex' });
+  res.status(410).type('html').send(page('cs', 'Web odstraněn / Site removed', body, { code: '410', actions: [], help: false }));
+}
+
 async function notFound(req, res, root, sandboxed, siteHome = '/') {
   const custom = path.join(root, '404.html');
   if (await statOrNull(custom)) {
@@ -191,6 +208,9 @@ async function serveSite(req, res, name, subPath, basePath, previewRoot = null) 
   if (name.startsWith(sites.PREVIEW_PREFIX) && !previewRoot) {
     return noSuchSite(`<p>${t(lang, 'previewExpired')}</p>`);
   }
+  // A site the admin removed: why, in Czech and English, at every path.
+  const takedown = !previewRoot && sites.takedownFor(name);
+  if (takedown) return takenDown(res, name, takedown);
   const root = previewRoot || sites.siteDir(name);
   // Previews are temporary: keep them out of search engines.
   if (previewRoot) res.set('X-Robots-Tag', 'noindex, nofollow');
