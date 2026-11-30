@@ -1,6 +1,6 @@
 // @ts-check
 const { test, expect } = require('./test');
-const { HEADERS, unique, uniqueEmail, FIXTURES, pick } = require('./helpers');
+const { HEADERS, unique, uniqueEmail, FIXTURES, pick, createAccount } = require('./helpers');
 
 // The server on :4321 has Turnstile on; tests/start-server.js stands in for
 // Cloudflare and accepts only the token "pass-token".
@@ -19,7 +19,7 @@ const fakeWidget = `window.turnstile = {
     setTimeout(() => opts.callback('pass-token'));
     return 1;
   },
-  reset() { setTimeout(() => this.opts.callback('pass-token')); },
+  reset() { window.__turnstileResets = (window.__turnstileResets || 0) + 1; setTimeout(() => this.opts.callback('pass-token')); },
 };`;
 
 test('e-mail forms need a valid Turnstile token', async ({ request }) => {
@@ -88,4 +88,26 @@ test('the report form shows the widget inside the form, not at the bottom of the
   await expect.poll(() => page.evaluate(() => window.__turnstileRenders)).toBe(1);
   expect(await page.evaluate(() => Boolean(window.__turnstileEl.closest('#report-form [data-turnstile-slot]')))).toBe(true);
   expect(await page.evaluate(() => getComputedStyle(window.__turnstileEl).position)).toBe('static');
+});
+
+test('a report form with a mistake does not use up the Turnstile token', async ({ page, playwright }) => {
+  const ctx = await playwright.request.newContext({ baseURL: BASE, extraHTTPHeaders: { 'X-Turnstile-Token': 'pass-token' } });
+  const { site } = await createAccount(ctx, { site: unique('tsrep') });
+  await ctx.dispose();
+  await page.route('https://challenges.cloudflare.com/**', (route) => route.fulfill({ contentType: 'text/javascript', body: fakeWidget }));
+  await page.goto(`/nahlasit?site=${site}`);
+  const form = page.locator('#report-form');
+  await form.locator('[name=category]').selectOption('phishing');
+  await form.locator('[name=explanation]').fill('Fake bank login page.');
+  await form.locator('[name=name]').fill('Jana');
+  await form.locator('[name=email]').fill(uniqueEmail('tsrep'));
+  await expect.poll(() => page.evaluate(() => window.__turnstileRenders)).toBe(1);
+  // Without the statement: a message, and the token is not spent.
+  await form.locator('button[type=submit]').click();
+  await expect(form.locator('.alert')).toHaveText('Potvrďte prosím, že údaje jsou podle vás správné a úplné.');
+  await expect(form.locator('[name=goodFaith]')).toBeFocused();
+  expect(await page.evaluate(() => window.__turnstileResets || 0)).toBe(0);
+  await form.locator('[name=goodFaith]').check();
+  await form.locator('button[type=submit]').click();
+  await expect(page.locator('#report-sent')).toBeVisible();
 });

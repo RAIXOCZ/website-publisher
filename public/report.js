@@ -38,11 +38,32 @@ if (form.url.value) checkSite();
 contactRules();
 prepareTurnstile().catch(() => {});
 
+// The same checks as the server, before a Turnstile token is spent on a
+// form that would come back. Returns [message, field] or null.
+function formError() {
+  const anonymous = form.category.value === 'csam';
+  const email = form.email.value.trim();
+  if (!form.url.value.trim()) return [t('report.err.url'), form.url];
+  if (!form.category.value) return [t('report.err.category'), form.category];
+  if (form.explanation.value.trim().length < 10) return [t('report.err.explanation'), form.explanation];
+  if (!anonymous && !form.name.value.trim()) return [t('report.err.contact'), form.name];
+  if (!anonymous && !email) return [t('report.err.contact'), form.email];
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return [t('report.err.email'), form.email];
+  if (!form.goodFaith.checked) return [t('report.err.goodFaith'), form.goodFaith];
+  return null;
+}
+
 form.addEventListener('submit', async (e) => {
   e.preventDefault();
   const alert = $('.alert', form);
   alert.hidden = true;
-  if (form.url.value.trim() && !(await checkSite())) return form.url.focus();
+  const invalid = formError();
+  if (invalid) {
+    alert.textContent = invalid[0];
+    alert.hidden = false;
+    return invalid[1].focus();
+  }
+  if (!(await checkSite())) return form.url.focus();
   const button = $('button[type=submit]', form);
   button.disabled = true;
   try {
