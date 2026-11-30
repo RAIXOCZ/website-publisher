@@ -105,6 +105,30 @@
         </div>
       </div>
 
+      <dialog class="dialog glass files-dialog" id="files-dialog" aria-labelledby="files-title">
+        <div class="dialog-head">
+          <div>
+            <h2 id="files-title"></h2>
+            <p class="muted small" id="files-sub"></p>
+          </div>
+          <button class="btn btn-sm" id="files-close" data-i18n="close">Zavřít</button>
+        </div>
+        <div class="files-body">
+          <div class="files-side">
+            <input type="text" class="filter" id="files-filter" aria-label="Hledat" data-i18n-aria="admin.filterLabel" data-i18n-placeholder="admin.filter" placeholder="Hledat…" autocomplete="off">
+            <ul class="files-list" id="files-list"></ul>
+          </div>
+          <div class="files-view" id="files-view">
+            <div class="files-view-head" hidden>
+              <code id="files-path"></code>
+              <span class="muted small" id="files-size"></span>
+              <a class="btn btn-sm" id="files-download" data-i18n="admin.download">Stáhnout</a>
+            </div>
+            <div class="files-content" id="files-content"><p class="muted" data-i18n="admin.filesPick">Vyberte soubor vlevo.</p></div>
+          </div>
+        </div>
+      </dialog>
+
       <dialog class="dialog glass" id="audit-dialog">
         <div class="dialog-head">
           <div>

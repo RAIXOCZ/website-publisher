@@ -85,13 +85,14 @@ function siteRow(site) {
   // An edit button and history; the rest is under "⋯", delete last.
   // "Delete permanently" is offered only once a site is deleted.
   let actions;
-  if (site.deletedAt) actions = [button(t('preview.button'), 'preview', 'btn-accent'), button(t('admin.history'), 'audit'), moreMenu([[t('admin.purge'), 'purge', 'btn-danger']])];
+  if (site.deletedAt) actions = [button(t('preview.button'), 'preview', 'btn-accent'), button(t('admin.files'), 'files'), button(t('admin.history'), 'audit'), moreMenu([[t('admin.purge'), 'purge', 'btn-danger']])];
   else {
     const more = [[t('row.rename'), 'rename']];
     if (!site.owner) more.push([t('row.newPw'), 'password']);
     more.push('-', [t('row.delete'), 'delete', 'btn-danger']);
     actions = [
       `<a class="btn btn-sm btn-accent" href="/?edit=${encodeURIComponent(site.name)}">${t('row.edit')}</a>`,
+      button(t('admin.files'), 'files'),
       button(t('admin.history'), 'audit'),
       moreMenu(more),
     ];
@@ -120,6 +121,7 @@ $('#site-rows').addEventListener('click', async (e) => {
       }
       return;
     }
+    if (el.dataset.action === 'files') return await showFiles(site);
     if (el.dataset.action === 'audit') {
       return showAudit(t('admin.siteHistory', { name }), site.owner ? site.owner.email : t('admin.passwordSite'), `/admin/sites/${site.id}/audit`);
     }
@@ -277,6 +279,91 @@ function showAudit(title, subtitle, source) {
 }
 $('#audit-close').addEventListener('click', () => $('#audit-dialog').close());
 $('#audit-dialog').addEventListener('click', (e) => {
+  if (e.target === e.currentTarget) e.currentTarget.close();
+});
+
+/* ---------- files dialog ---------- */
+
+// Browses the files of a site: a list on the left, the picked file on the right
+// (text as text, images as images, anything else to download).
+const IMAGE_EXT = /\.(png|jpe?g|gif|webp|avif|ico|bmp)$/i;
+const PREVIEW_MAX = 1024 * 1024;
+const files = { site: null, list: [], picked: '' };
+const fileUrl = (path, download = false) =>
+  `/api/admin/sites/${files.site.id}/file?${new URLSearchParams({ path, ...(download ? { download: '1' } : {}) })}`;
+
+async function showFiles(site) {
+  files.site = site;
+  files.list = [];
+  files.picked = '';
+  $('#files-title').textContent = t('admin.filesTitle', { name: site.name });
+  $('#files-sub').textContent = `${filesLabel(site.files)}, ${formatBytes(site.bytes)}`;
+  $('#files-filter').value = '';
+  $('#files-list').replaceChildren();
+  $('.files-view-head').hidden = true;
+  $('#files-content').innerHTML = `<p class="muted">${t('admin.filesPick')}</p>`;
+  $('#files-dialog').showModal();
+  const data = await api(`/admin/sites/${site.id}/files`);
+  files.list = data.files;
+  renderFileList();
+  const index = files.list.find((f) => f.path === 'index.html');
+  if (index) openFile(index);
+}
+
+function renderFileList() {
+  const q = $('#files-filter').value.trim().toLowerCase();
+  const shown = files.list.filter((f) => !q || f.path.toLowerCase().includes(q));
+  $('#files-list').replaceChildren(
+    ...shown.map((f) => {
+      const li = document.createElement('li');
+      li.innerHTML = '<button type="button"><span class="files-name"><span class="muted"></span><b></b></span><span class="muted small"></span></button>';
+      const slash = f.path.lastIndexOf('/');
+      $('.files-name .muted', li).textContent = slash >= 0 ? f.path.slice(0, slash + 1) : '';
+      $('.files-name b', li).textContent = f.path.slice(slash + 1);
+      $('button > .small', li).textContent = formatBytes(f.size);
+      $('button', li).dataset.path = f.path;
+      $('button', li).setAttribute('aria-current', String(f.path === files.picked));
+      return li;
+    }),
+  );
+  if (!files.list.length) $('#files-list').innerHTML = `<li class="muted small">${t('admin.filesEmpty')}</li>`;
+}
+
+async function openFile(file) {
+  files.picked = file.path;
+  for (const b of document.querySelectorAll('#files-list button')) b.setAttribute('aria-current', String(b.dataset.path === file.path));
+  $('.files-view-head').hidden = false;
+  $('#files-path').textContent = file.path;
+  $('#files-size').textContent = formatBytes(file.size);
+  $('#files-download').href = fileUrl(file.path, true);
+  const box = $('#files-content');
+  if (IMAGE_EXT.test(file.path)) {
+    const img = document.createElement('img');
+    img.alt = file.path;
+    img.src = fileUrl(file.path);
+    return box.replaceChildren(img);
+  }
+  const note = (text) => box.replaceChildren(Object.assign(document.createElement('p'), { className: 'muted', textContent: text }));
+  if (file.size > PREVIEW_MAX) return note(t('admin.filesTooBig', { size: formatBytes(file.size) }));
+  box.replaceChildren();
+  const res = await fetch(fileUrl(file.path));
+  if (files.picked !== file.path) return; // another file was picked meanwhile
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  if (!res.ok) return note(t('err.load', { message: res.status }));
+  if (bytes.includes(0)) return note(t('admin.filesBinary'));
+  const pre = document.createElement('pre');
+  pre.textContent = new TextDecoder().decode(bytes);
+  box.replaceChildren(pre);
+}
+
+$('#files-list').addEventListener('click', (e) => {
+  const el = e.target.closest('button[data-path]');
+  const file = el && files.list.find((f) => f.path === el.dataset.path);
+  if (file) openFile(file).catch(uiError);
+});
+$('#files-filter').addEventListener('input', renderFileList);
+$('#files-close').addEventListener('click', () => $('#files-dialog').close());
+$('#files-dialog').addEventListener('click', (e) => {
   if (e.target === e.currentTarget) e.currentTarget.close();
 });
 

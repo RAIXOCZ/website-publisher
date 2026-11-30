@@ -943,6 +943,34 @@ textarea:focus { border-color: var(--teal-2); box-shadow: 0 0 0 4px var(--ring);
 .ui-dialog .ui-value > code { font-size: 15px; letter-spacing: 0.02em; }
 .btn-danger-solid { color: #fff; background: var(--danger-fill); border-color: transparent; }
 .btn-danger-solid:hover { background: var(--danger-fill-hover); border-color: transparent; }
+.files-dialog { width: min(1200px, calc(100vw - 32px)); height: calc(100vh - 64px); }
+.files-dialog[open] { display: flex; flex-direction: column; }
+.files-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(220px, 320px) minmax(0, 1fr); gap: 16px; }
+.files-side { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.files-side .filter { width: 100%; }
+.files-list { flex: 1; min-height: 0; overflow-y: auto; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--glass-line); }
+.files-list button {
+  display: flex; justify-content: space-between; align-items: baseline; gap: 8px; width: 100%;
+  padding: 6px 8px; text-align: left; font: 13px/1.4 var(--mono); color: var(--ink);
+  background: none; border: 0; border-radius: var(--r-sm); cursor: pointer;
+}
+.files-list button:hover { background: var(--hover); }
+.files-list button[aria-current="true"] { background: var(--violet-soft); }
+.files-list button[aria-current="true"] b { color: var(--accent); }
+.files-name { overflow-wrap: anywhere; }
+.files-name b { font-weight: 600; }
+.files-list button > .small { flex: none; font-family: var(--body); }
+.files-view { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.files-view-head { display: flex; align-items: center; gap: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--glass-line); }
+.files-view-head[hidden] { display: none; }
+.files-view-head code { overflow-wrap: anywhere; }
+.files-view-head .btn { margin-left: auto; }
+.files-content { flex: 1; min-height: 0; overflow: auto; padding-top: 10px; }
+.files-content pre { margin: 0; padding: 12px; font: 13px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; background: var(--well); border-radius: var(--r-sm); }
+.files-content img { max-width: 100%; height: auto; background: repeating-conic-gradient(var(--well) 0 25%, transparent 0 50%) 0 0 / 16px 16px; }
+@media (max-width: 860px) {
+  .files-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 2fr) minmax(0, 3fr); }
+}
 .dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
 .dialog-head h2 { margin: 0; font-size: 22px; }
 .dialog-head p { margin: 4px 0 0; }

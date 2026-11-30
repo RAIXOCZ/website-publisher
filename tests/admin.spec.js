@@ -133,6 +133,35 @@ test('site history shows actions with IP addresses and e-mails', async ({ page, 
   await expect(dialog).toBeHidden();
 });
 
+test('the admin browses the files of a site, shown as text and never run', async ({ page, playwright }) => {
+  const { site } = await ownedSite(playwright);
+  await login(page);
+  await siteRow(page, site).locator('[data-action=files]').click();
+  const dialog = page.locator('#files-dialog');
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('#files-title')).toHaveText(`Soubory webu ${site}`);
+  await expect(dialog.locator('#files-list button')).toHaveCount(1);
+  // index.html opens by itself, as source code.
+  await expect(dialog.locator('#files-path')).toHaveText('index.html');
+  await expect(dialog.locator('#files-content pre')).toHaveText('<h1>Owned</h1>');
+
+  const { id } = await page.evaluate(async (name) => {
+    const res = await fetch(`/api/admin/sites?q=${name}`);
+    return (await res.json()).items.find((s) => s.name === name);
+  }, site);
+  const res = await page.request.get(`/api/admin/sites/${id}/file?path=index.html`);
+  expect(res.headers()['content-type']).toContain('text/plain');
+  expect(res.headers()['content-security-policy']).toContain('sandbox');
+  const down = await page.request.get(`/api/admin/sites/${id}/file?path=index.html&download=1`);
+  expect(down.headers()['content-disposition']).toContain('attachment');
+  expect((await page.request.get(`/api/admin/sites/${id}/file?path=../../etc/passwd`)).status()).toBe(404);
+  // Nobody else can read the files.
+  expect((await playwright.request.newContext({ baseURL: 'http://localhost:4317' }).then((c) => c.get(`/api/admin/sites/${id}/files`))).status()).toBe(404);
+
+  await dialog.locator('#files-close').click();
+  await expect(dialog).toBeHidden();
+});
+
 test('rename, edit and delete any site; deleted sites stay listed until purged', async ({ page, playwright, request }) => {
   const { site } = await ownedSite(playwright);
   await login(page);

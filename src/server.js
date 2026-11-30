@@ -669,6 +669,34 @@ async function notifyMeasure(req, user, measure, params = {}) {
   });
 }
 
+// The files of a site (also a deleted one, from the trash), for browsing them.
+admin.get('/sites/:id/files', async (req, res) => {
+  const site = adminSite(req, res);
+  if (site) res.json({ site: sites.publicSite(site), files: await sites.listFiles(site) });
+});
+// One file of a site. Never run as a page here: images keep their type, the
+// rest comes as plain text (or a download with ?download=1), under a sandbox.
+const VIEW_TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', ico: 'image/x-icon', bmp: 'image/bmp' };
+admin.get('/sites/:id/file', async (req, res) => {
+  const site = adminSite(req, res);
+  if (!site) return;
+  const root = sites.siteRoot(site);
+  const parts = String(req.query.path || '').split('/').filter((p) => p && p !== '.' && p !== '..');
+  const file = root && parts.length ? path.join(root, ...parts) : '';
+  const stat = file.startsWith(root + path.sep) ? await fs.promises.stat(file).catch(() => null) : null;
+  if (!stat?.isFile()) return fail(req, res, 404, 'notFound');
+  const ext = path.extname(file).slice(1).toLowerCase();
+  const download = req.query.download === '1';
+  res.set({
+    'Content-Security-Policy': "sandbox; default-src 'none'",
+    'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': 'no-store',
+    'Content-Type': !download && VIEW_TYPES[ext] ? VIEW_TYPES[ext] : download ? 'application/octet-stream' : 'text/plain; charset=utf-8',
+  });
+  if (download) res.attachment(parts.at(-1));
+  fs.createReadStream(file).pipe(res);
+});
+
 admin.post('/sites/:id/delete', async (req, res) => {
   const site = adminSite(req, res);
   if (!site) return;

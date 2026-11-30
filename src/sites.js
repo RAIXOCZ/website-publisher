@@ -713,8 +713,12 @@ function previewRoot(name) {
 
 /* ---------- managing sites ---------- */
 
+// Where a site's files are: its live folder, or the trash once deleted.
+const siteRoot = (site) => (site.deleted_at ? site.trash_dir : siteDir(site.name));
+
 async function listFiles(site) {
-  const root = siteDir(site.name);
+  const root = siteRoot(site);
+  if (!root) return [];
   const out = [];
   for (const entry of await fsp.readdir(root, { withFileTypes: true, recursive: true }).catch(() => [])) {
     if (!entry.isFile()) continue;
@@ -894,6 +898,7 @@ module.exports = {
   previewRoot,
   previewUrl,
   listFiles,
+  siteRoot,
   softDelete,
   purgeSite,
   rename,
