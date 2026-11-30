@@ -686,6 +686,8 @@ main :is(p, li) a:not(.btn), .consent a, .sent-actions a { color: var(--teal); t
 /* Cloudflare Turnstile: invisible unless Cloudflare asks for a click. */
 .turnstile-box { position: fixed; z-index: 1000; left: 50%; bottom: 20px; transform: translateX(-50%); }
 .turnstile-box:empty { display: none; }
+.turnstile-box.in-form { position: static; transform: none; }
+[data-turnstile-slot]:not(:has(iframe)) { display: none; }
 
 /* ---------- footer ---------- */
 

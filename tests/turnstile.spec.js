@@ -14,6 +14,7 @@ const htmlFile = { name: 'index.html', mimeType: 'text/html', buffer: Buffer.fro
 const fakeWidget = `window.turnstile = {
   render(el, opts) {
     this.opts = opts;
+    window.__turnstileEl = el;
     window.__turnstileRenders = (window.__turnstileRenders || 0) + 1;
     setTimeout(() => opts.callback('pass-token'));
     return 1;
@@ -79,4 +80,12 @@ test('the sign-in and publish forms get a token from the widget', async ({ page 
   await page.locator('#publish').click();
   await expect(page.locator('#pending')).toBeVisible();
   expect(await page.evaluate(() => window.__turnstileRenders)).toBe(1);
+});
+
+test('the report form shows the widget inside the form, not at the bottom of the screen', async ({ page }) => {
+  await page.route('https://challenges.cloudflare.com/**', (route) => route.fulfill({ contentType: 'text/javascript', body: fakeWidget }));
+  await page.goto('/nahlasit');
+  await expect.poll(() => page.evaluate(() => window.__turnstileRenders)).toBe(1);
+  expect(await page.evaluate(() => Boolean(window.__turnstileEl.closest('#report-form [data-turnstile-slot]')))).toBe(true);
+  expect(await page.evaluate(() => getComputedStyle(window.__turnstileEl).position)).toBe('static');
 });

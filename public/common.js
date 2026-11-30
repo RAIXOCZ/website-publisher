@@ -28,9 +28,12 @@ function prepareTurnstile() {
   if (!siteKey) return Promise.resolve(null);
   turnstileState.loading ??= loadTurnstile()
     .then((turnstile) => {
+      // A page can give the widget a place in its form ([data-turnstile-slot]);
+      // otherwise it floats at the bottom of the screen.
       const box = document.createElement('div');
-      box.className = 'turnstile-box';
-      document.body.append(box);
+      const slot = document.querySelector('[data-turnstile-slot]');
+      box.className = slot ? 'turnstile-box in-form' : 'turnstile-box';
+      (slot || document.body).append(box);
       const failAll = () => {
         for (const w of turnstileState.waiters.splice(0)) w.reject(new Error(t('captcha.failed')));
       };
