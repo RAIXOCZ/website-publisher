@@ -9,6 +9,7 @@
 // Cloudflare wants a click. A token works once and expires after 5 minutes,
 // so after each use (or expiry) the widget fetches the next one.
 const turnstileState = { loading: null, widget: null, token: null, waiters: [] };
+const TURNSTILE_WAIT_MS = 20_000;
 const turnstileSiteKey = () => document.querySelector('meta[name="turnstile-site-key"]')?.content || '';
 
 function loadTurnstile() {
@@ -74,7 +75,19 @@ async function turnstileToken() {
     turnstile.reset(turnstileState.widget);
     return token;
   }
-  return new Promise((resolve, reject) => turnstileState.waiters.push({ resolve, reject }));
+  // Never wait in silence: if no token comes (e.g. a click on the widget is
+  // needed and was not made), the form says so and can be sent again.
+  return new Promise((resolve, reject) => {
+    const waiter = {
+      resolve: (token) => (clearTimeout(timer), resolve(token)),
+      reject: (err) => (clearTimeout(timer), reject(err)),
+    };
+    const timer = setTimeout(() => {
+      turnstileState.waiters = turnstileState.waiters.filter((w) => w !== waiter);
+      reject(new Error(t('captcha.timeout')));
+    }, TURNSTILE_WAIT_MS);
+    turnstileState.waiters.push(waiter);
+  });
 }
 
 async function api(path, options = {}) {

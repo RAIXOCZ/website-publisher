@@ -686,8 +686,10 @@ main :is(p, li) a:not(.btn), .consent a, .sent-actions a { color: var(--teal); t
 /* Cloudflare Turnstile: invisible unless Cloudflare asks for a click. */
 .turnstile-box { position: fixed; z-index: 1000; left: 50%; bottom: 20px; transform: translateX(-50%); }
 .turnstile-box:empty { display: none; }
-.turnstile-box.in-form { position: static; transform: none; }
-[data-turnstile-slot]:not(:has(iframe)) { display: none; }
+.turnstile-box.in-form, .turnstile-box.in-form:empty { display: block; position: static; transform: none; }
+/* The slot takes no room of its own; the widget inside shows when Cloudflare
+   needs a click. (Its iframe is in a shadow root, so CSS cannot see it.) */
+[data-turnstile-slot] { display: contents; }
 
 /* ---------- footer ---------- */
 

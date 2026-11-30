@@ -82,12 +82,33 @@ test('the sign-in and publish forms get a token from the widget', async ({ page 
   expect(await page.evaluate(() => window.__turnstileRenders)).toBe(1);
 });
 
-test('the report form shows the widget inside the form, not at the bottom of the screen', async ({ page }) => {
-  await page.route('https://challenges.cloudflare.com/**', (route) => route.fulfill({ contentType: 'text/javascript', body: fakeWidget }));
+test('the report form shows the widget inside the form, visible when Cloudflare asks for a click', async ({ page }) => {
+  // Like the real widget: its iframe sits in a shadow root, and no token
+  // comes until the visitor clicks.
+  const clickWidget = `window.turnstile = {
+    render(el, opts) {
+      window.__turnstileEl = el;
+      const root = el.attachShadow({ mode: 'closed' });
+      root.innerHTML = '<iframe style="width:300px;height:65px;border:0"></iframe>';
+      window.__turnstileClick = () => opts.callback('pass-token');
+      return 1;
+    },
+    reset() {},
+  };`;
+  await page.route('https://challenges.cloudflare.com/**', (route) => route.fulfill({ contentType: 'text/javascript', body: clickWidget }));
+  await page.clock.install();
   await page.goto('/nahlasit');
-  await expect.poll(() => page.evaluate(() => window.__turnstileRenders)).toBe(1);
-  expect(await page.evaluate(() => Boolean(window.__turnstileEl.closest('#report-form [data-turnstile-slot]')))).toBe(true);
+  await expect.poll(() => page.evaluate(() => Boolean(window.__turnstileEl))).toBe(true);
+  expect(await page.evaluate(() => Boolean(window.__turnstileEl.closest('#report-form')))).toBe(true);
+  // Visible in the form, so the visitor can click it.
+  const box = await page.evaluate(() => window.__turnstileEl.getBoundingClientRect().height);
+  expect(box).toBeGreaterThan(0);
   expect(await page.evaluate(() => getComputedStyle(window.__turnstileEl).position)).toBe('static');
+
+  // Sent without the click: after a while the form says what to do.
+  const token = page.evaluate(() => turnstileToken().catch((err) => err.message));
+  await page.clock.fastForward(21_000);
+  expect(await token).toContain('klikněte do něj a odešlete znovu');
 });
 
 test('a report form with a mistake does not use up the Turnstile token', async ({ page, playwright }) => {

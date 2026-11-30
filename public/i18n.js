@@ -112,6 +112,7 @@ const I18N = {
 
     'request.failed': 'Požadavek selhal ({status})',
     'captcha.failed': 'Nepodařilo se ověřit, že nejste robot. Zkuste to prosím znovu.',
+    'captcha.timeout': 'Ověření Cloudflare se nedokončilo. Pokud vidíte okénko „Ověřte, že jste člověk“, klikněte do něj a odešlete znovu.',
     'upload.tooLarge': 'Nahrávaná data jsou pro server příliš velká.',
     'upload.failedHttp': 'Nahrávání selhalo (HTTP {status}).',
     'upload.network': 'Nahrávání selhalo. Zkontrolujte připojení a zkuste to znovu.',
@@ -607,6 +608,7 @@ const I18N = {
 
     'request.failed': 'Request failed ({status})',
     'captcha.failed': 'We could not verify that you are not a robot. Please try again.',
+    'captcha.timeout': 'The Cloudflare check did not finish. If you see a "Verify you are human" box, click it and send again.',
     'upload.tooLarge': 'The upload is too large for the server.',
     'upload.failedHttp': 'Upload failed (HTTP {status}).',
     'upload.network': 'Upload failed. Check your connection and try again.',
