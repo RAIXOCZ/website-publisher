@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title data-i18n="title.report">Nahlásit nezákonný obsah | freepages.dev</title>
+  <link rel="stylesheet" href="/_app/app.css">
+</head>
+<body>
+  <!--header-->
+
+  <main>
+    <div class="wrap page">
+      <div class="doc-head">
+        <h1 data-i18n="report.h1">Nahlásit web</h1>
+        <p class="lead" data-i18n="report.lead">Narazili jste na freepages.dev na phishing, podvod, malware nebo jiný nezákonný obsah? Dejte nám vědět. Každé nahlášení posoudí člověk bez zbytečného odkladu.</p>
+      </div>
+
+      <section class="report glass" id="report">
+        <form id="report-form" novalidate>
+          <label class="labeled"><span data-i18n="report.url">Adresa (URL) obsahu</span><input type="text" name="url" placeholder="https://nazev-webu.freepages.dev/stranka.html" autocomplete="off" spellcheck="false" maxlength="2000" required></label>
+          <label class="labeled"><span data-i18n="report.category">Důvod</span>
+            <select name="category" required>
+              <option value="" data-i18n="report.cat.choose">Vyberte…</option>
+              <option value="phishing" data-i18n="report.cat.phishing">Phishing nebo podvod</option>
+              <option value="malware" data-i18n="report.cat.malware">Malware nebo škodlivý software</option>
+              <option value="csam" data-i18n="report.cat.csam">Sexuální zneužívání dětí</option>
+              <option value="copyright" data-i18n="report.cat.copyright">Porušení autorských práv nebo ochranné známky</option>
+              <option value="hate" data-i18n="report.cat.hate">Násilí, nenávist nebo terorismus</option>
+              <option value="privacy" data-i18n="report.cat.privacy">Osobní údaje, pomluva nebo obtěžování</option>
+              <option value="other" data-i18n="report.cat.other">Jiné porušení zákona nebo podmínek</option>
+            </select>
+          </label>
+          <label class="labeled"><span data-i18n="report.explanation">Proč je obsah podle vás nezákonný nebo porušuje podmínky?</span><textarea name="explanation" rows="5" maxlength="10000" required></textarea></label>
+          <div class="row">
+            <label class="labeled grow"><span data-i18n="report.name">Vaše jméno</span><input type="text" name="name" autocomplete="name" maxlength="160"></label>
+            <label class="labeled grow"><span data-i18n="identity.email">E-mail</span><input type="email" name="email" data-i18n-placeholder="identity.emailExample" placeholder="jana@example.cz" autocomplete="email" maxlength="254"></label>
+          </div>
+          <p class="muted small" id="report-contact-hint" data-i18n="report.contactHint">Jméno a e-mail jsou povinné. Na e-mail vám potvrdíme přijetí a sdělíme rozhodnutí.</p>
+          <label class="check report-check"><input type="checkbox" name="goodFaith"> <span data-i18n="report.goodFaith">Prohlašuji, že údaje v tomto nahlášení jsou podle mého přesvědčení správné a úplné.</span></label>
+          <div class="alert" hidden></div>
+          <div><button class="btn btn-primary" type="submit" data-i18n="report.send">Odeslat nahlášení</button></div>
+          <p class="consent" data-i18n-html="report.consent">Údaje z nahlášení použijeme jen k jeho vyřízení, jak popisují <a href="/soukromi">zásady ochrany osobních údajů</a>. Nahlásit můžete také e-mailem na <a class="abuse-link" href="mailto:martin@freepages.dev">martin@freepages.dev</a>.</p>
+        </form>
+      </section>
+
+      <section class="auth-sent glass" id="report-sent" hidden>
+        <span class="oauth-icon" aria-hidden="true"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span>
+        <h2 data-i18n="report.sentTitle">Děkujeme, nahlášení jsme přijali</h2>
+        <p class="sent-text" id="report-sent-text"></p>
+        <a class="btn" href="/nahlasit" data-i18n="report.another">Nahlásit další</a>
+      </section>
+    </div>
+  </main>
+
+  <!--footer-->
+
+  <script src="/_app/i18n.js"></script>
+  <script src="/_app/common.js"></script>
+  <script src="/_app/report.js"></script>
+</body>
+</html>

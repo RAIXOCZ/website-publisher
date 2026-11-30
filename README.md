@@ -61,6 +61,7 @@ Sites that existed before accounts were introduced are moved to the `ADMIN_EMAIL
 | `SITE_DOMAIN` | empty | Empty: sites live at `PUBLIC_URL/<name>/`. Set to `freepages.dev`: sites live at `https://<name>.freepages.dev/` and the path URLs redirect there. |
 | `PUBLISH_PER_HOUR` | `60` | Anonymous uploads allowed per IP address per hour (signed-in users and the admin are not limited). |
 | `EMAILS_PER_HOUR` | `10` | E-mails per IP address and per recipient per hour. |
+| `REPORTS_PER_HOUR` | `10` | Content reports (the /nahlasit form) per IP address per hour. |
 | `MAX_UPLOAD_MB` | `100` | Upload limit. Cloudflare Free/Pro rejects request bodies over 100 MB anyway. |
 | `SITE_MAX_MB` | `50` | Largest size of one site (after unpacking a `.zip` and together with kept files). The admin account has no site limit; its uploads bigger than one request (`MAX_UPLOAD_MB`) are sent in parts (`POST /api/uploads`, then `POST /api/uploads/<id>` with files, `?append=1` for the next piece of a big file, then `POST /api/sites` with `upload=<id>`), which the web page does by itself. |
 | `ACCOUNT_MAX_MB` | `100` | All sites of one account together (deleted sites don't count; the admin account has no limit). |

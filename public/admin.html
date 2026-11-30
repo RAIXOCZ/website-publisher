@@ -25,6 +25,7 @@
             </div>
             <nav class="side-nav" role="tablist" aria-orientation="vertical">
               <button type="button" role="tab" data-tab="sites" aria-selected="true"><span data-i18n="admin.tabSites">Weby</span> <span class="count" id="count-sites">0</span></button>
+              <button type="button" role="tab" data-tab="reports" aria-selected="false"><span data-i18n="admin.tabReports">Nahlášení</span> <span class="count" id="count-reports">0</span></button>
               <button type="button" role="tab" data-tab="users" aria-selected="false"><span data-i18n="admin.tabUsers">Uživatelé</span> <span class="count" id="count-users">0</span></button>
               <button type="button" role="tab" data-tab="visits" aria-selected="false"><span data-i18n="stats.title">Návštěvnost</span></button>
               <button type="button" role="tab" data-tab="whitelist" aria-selected="false"><span data-i18n="admin.tabWhitelist">IP whitelist</span> <span class="count" id="count-whitelist">0</span></button>
@@ -54,6 +55,25 @@
               <tbody id="site-rows"></tbody>
             </table>
             <div class="empty" id="sites-empty" hidden data-i18n="admin.emptySites">Žádné weby.</div>
+          </div>
+        </section>
+
+        <section class="table-panel glass" data-panel="reports" hidden>
+          <div class="toolbar">
+            <label class="check"><input type="checkbox" id="show-closed-reports"> <span data-i18n="admin.showClosed">Zobrazit vyřízená</span></label>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th data-i18n="admin.thReport">Nahlášení</th>
+                  <th data-i18n="admin.thReporter">Oznamovatel</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="report-rows"></tbody>
+            </table>
+            <div class="empty" id="reports-empty" hidden data-i18n="admin.emptyReports">Žádná nahlášení.</div>
           </div>
         </section>
 

@@ -492,6 +492,7 @@ select option { color: #0b1324; background: #fff; }
   background: var(--violet-soft);
   border-radius: 8px;
 }
+.count.count-alert { color: #fff; background: var(--danger-fill); }
 .section > p { margin: 0; }
 
 .add-form {
@@ -971,6 +972,15 @@ textarea:focus { border-color: var(--teal-2); box-shadow: 0 0 0 4px var(--ring);
 @media (max-width: 860px) {
   .files-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 2fr) minmax(0, 3fr); }
 }
+.report { width: 100%; max-width: 720px; padding: 30px; border-radius: var(--r-lg); }
+.report form { display: grid; gap: 14px; }
+.report .row { flex-wrap: nowrap; }
+.report .muted.small, .report .consent { margin: 0; }
+.report-check { align-items: flex-start; color: var(--ink); }
+.report-check input { margin-top: 3px; }
+.report-when { margin: 2px 0 0; }
+.report-text { white-space: pre-line; overflow-wrap: anywhere; margin: 6px 0 0; font-size: 14px; }
+@media (max-width: 640px) { .report { padding: 20px; } .report .row { flex-wrap: wrap; } }
 .dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
 .dialog-head h2 { margin: 0; font-size: 22px; }
 .dialog-head p { margin: 4px 0 0; }

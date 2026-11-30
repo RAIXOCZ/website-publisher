@@ -42,6 +42,11 @@ const PAGES = {
     cs: { title: 'Podmínky použití freepages.dev', description: () => 'Podmínky použití služby freepages.dev pro bezplatné zveřejňování statických webů.' },
     en: { title: 'freepages.dev terms of use', description: () => 'Terms of use of freepages.dev, the free static website publishing service.' },
   },
+  'report.html': {
+    path: '/nahlasit',
+    cs: { title: 'Nahlásit nezákonný obsah | freepages.dev', description: () => 'Nahlaste phishing, podvod, malware nebo jiný nezákonný obsah na webech zveřejněných přes freepages.dev.' },
+    en: { title: 'Report illegal content | freepages.dev', description: () => 'Report phishing, fraud, malware or other illegal content on sites published with freepages.dev.' },
+  },
   'privacy.html': {
     path: '/soukromi',
     cs: {

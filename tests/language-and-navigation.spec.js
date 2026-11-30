@@ -82,7 +82,7 @@ for (const path of ['/', '/docs', '/ucet']) {
     const footer = page.locator('.site-footer');
     await expect(footer).toContainText('Vytvořil Martin Balcar');
     await expect(footer.locator('a', { hasText: 'Martin Balcar' })).toHaveAttribute('href', 'https://martin-balcar.cz');
-    await expect(footer).toContainText('Nahlásit zneužití');
+    await expect(footer.locator('a', { hasText: 'Nahlásit zneužití' })).toHaveAttribute('href', '/nahlasit');
     const abuse = footer.locator('a.abuse-link');
     await expect(abuse).toHaveText('martin@freepages.dev');
     await expect(abuse).toHaveAttribute('href', /^mailto:martin@freepages\.dev\?subject=Nahl%C3%A1%C5%A1en%C3%AD%20zneu%C5%BEit%C3%AD/);

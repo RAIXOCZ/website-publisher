@@ -130,6 +130,24 @@ CREATE TABLE IF NOT EXISTS oauth_requests (
   expires_at TEXT NOT NULL
 );
 
+-- Reports of illegal content or breaches of the terms (notice and action, DSA art. 16).
+CREATE TABLE IF NOT EXISTS reports (
+  id INTEGER PRIMARY KEY,
+  created_at TEXT NOT NULL,
+  site_id INTEGER,              -- the reported site, when it could be found
+  site_name TEXT,
+  url TEXT NOT NULL,            -- as the reporter typed it
+  category TEXT NOT NULL,
+  explanation TEXT NOT NULL,
+  reporter_name TEXT,
+  reporter_email TEXT,
+  ip TEXT,
+  status TEXT NOT NULL DEFAULT 'open',  -- open, closed
+  closed_at TEXT,
+  resolution TEXT
+);
+CREATE INDEX IF NOT EXISTS reports_status ON reports(status, id);
+
 CREATE TABLE IF NOT EXISTS ip_whitelist (
   ip TEXT PRIMARY KEY,
   note TEXT NOT NULL DEFAULT '',

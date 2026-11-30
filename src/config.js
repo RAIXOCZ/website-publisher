@@ -66,6 +66,7 @@ module.exports = {
   MAIL_FROM: process.env.MAIL_FROM || `freepages.dev <accounts@${SITE_DOMAIN || publicUrl.hostname}>`,
   MAIL_DEV_OUTBOX: bool(process.env.MAIL_DEV_OUTBOX, false),
   EMAILS_PER_HOUR: int(process.env.EMAILS_PER_HOUR, 10),
+  REPORTS_PER_HOUR: int(process.env.REPORTS_PER_HOUR, 10),
 
 
   // Cloudflare Turnstile on the forms that send e-mails to anonymous

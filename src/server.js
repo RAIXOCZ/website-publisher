@@ -20,6 +20,7 @@ const turnstile = require('./turnstile');
 const assets = require('./assets');
 const compression = require('compression');
 const stats = require('./stats');
+const reports = require('./reports');
 const { langOf, t } = require('./i18n');
 
 const app = express();
@@ -177,6 +178,7 @@ app.get('/', securityHeaders, appPage('index.html'));
 app.get(['/admin', '/admin/'], securityHeaders, (req, res, next) => (accounts.isAdmin(req) ? next() : notFoundPage(req, res)), appPage('admin.html'));
 app.get(['/docs', '/docs/'], securityHeaders, appPage('docs.html'));
 app.get(['/podminky', '/terms'], securityHeaders, appPage('terms.html'));
+app.get(['/nahlasit', '/report'], securityHeaders, appPage('report.html'));
 app.get(['/soukromi', '/privacy'], securityHeaders, appPage('privacy.html'));
 app.get(['/ucet', '/account'], securityHeaders, appPage('account.html'));
 app.get('/email/:token', securityHeaders, appPage('confirm.html'));
@@ -275,6 +277,40 @@ function requireUser(req, res, next) {
 }
 
 api.get('/config', (req, res) => res.json(clientConfig(req)));
+
+/* ---------- reports of illegal content ---------- */
+
+// Anyone may report a site (DSA art. 16). The admin gets an e-mail, the
+// reporter a confirmation (when they left an address).
+const reportTimes = new Map();
+api.post('/reports', json, async (req, res) => {
+  const ip = ipOf(req);
+  const { data, error } = reports.validate(req.body);
+  if (error) return fail(req, res, 400, error);
+  const cutoff = Date.now() - 3600_000;
+  const times = (reportTimes.get(ip) || []).filter((at) => at > cutoff);
+  if (times.length >= config.REPORTS_PER_HOUR) return fail(req, res, 429, 'report.tooMany');
+  if (!(await turnstile.verify(req, ip))) return fail(req, res, 403, 'captchaFailed');
+  reportTimes.set(ip, [...times, Date.now()]);
+  const report = reports.create(data, { ip });
+  const lang = langOf(req);
+  accounts.audit('report.created', { siteId: report.site_id, siteName: report.site_name, ip, detail: { report: report.id, category: report.category, email: report.reporter_email } });
+  const site = report.site_name || report.url;
+  mail
+    .send({
+      to: config.ADMIN_EMAIL, kind: 'adminReport',
+      params: {
+        site, url: report.url, category: reports.categoryLabel('cs', report.category), explanation: report.explanation,
+        reporter: report.reporter_email ? `${report.reporter_name || ''} <${report.reporter_email}>`.trim() : 'anonymně',
+        link: `${config.PUBLIC_URL}/admin#reports`,
+      },
+    })
+    .catch((err) => console.error('report notification failed:', err.message));
+  if (report.reporter_email) {
+    await sendMail(req, { to: report.reporter_email, kind: 'reportReceived', params: { url: report.url, category: reports.categoryLabel(lang, report.category), id: report.id } });
+  }
+  res.json({ ok: true, id: report.id, email: report.reporter_email });
+});
 
 /* ---------- user sign-in by e-mail link ---------- */
 
@@ -765,6 +801,31 @@ admin.post('/users/:id/purge', async (req, res) => {
   res.json({ ok: true });
 });
 
+// Reports, a page at a time: ?status=open (default) or all.
+admin.get('/reports', (req, res) =>
+  res.json({ ...reports.listPage({ status: req.query.status === 'all' ? 'all' : 'open', cursor: req.query.cursor, limit: req.query.limit }), open: reports.countOpen() }),
+);
+const adminReport = (req, res) => {
+  const report = reports.byId(Number(req.params.id));
+  if (!report) fail(req, res, 404, 'notFound');
+  return report;
+};
+// Closes a report; the reporter hears the decision when they left an e-mail.
+admin.post('/reports/:id/close', async (req, res) => {
+  const report = adminReport(req, res);
+  if (!report) return;
+  const closed = reports.close(report, req.body?.resolution);
+  accounts.audit('report.closed', { siteId: report.site_id, siteName: report.site_name, ip: ipOf(req), detail: { report: report.id } });
+  if (closed.reporter_email && closed.resolution) {
+    await sendMail(req, { to: closed.reporter_email, kind: 'reportDecision', params: { url: closed.url, id: closed.id, resolution: closed.resolution, contact: config.ABUSE_EMAIL } });
+  }
+  res.json({ report: reports.publicReport(closed) });
+});
+admin.post('/reports/:id/reopen', (req, res) => {
+  const report = adminReport(req, res);
+  if (report) res.json({ report: reports.publicReport(reports.reopen(report)) });
+});
+
 admin.get('/whitelist', (req, res) => res.json({ ips: accounts.listWhitelist(), yourIp: ipOf(req) }));
 admin.post('/whitelist', (req, res) => {
   if (!accounts.addWhitelist(req.body?.ip, req.body?.note)) return fail(req, res, 400, 'ipInvalid');
@@ -880,6 +941,7 @@ sites.init().then(() => {
       .then(() => stats.cleanup())
       .then(() => oauth.cleanup())
       .then(() => sites.cleanupUploads())
+      .then(() => reports.cleanup())
       .catch((err) => console.error('cleanup failed:', err));
   housekeeping();
   setInterval(housekeeping, 60_000).unref();

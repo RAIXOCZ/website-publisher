@@ -74,6 +74,27 @@ const TEMPLATES = {
       button: 'Otevřít web',
       after: ['Weby spravujete v administraci: {admin}'],
     },
+    adminReport: {
+      subject: 'Nahlášení: {site}',
+      title: 'Nové nahlášení webu {site}',
+      body: ['Na freepages.dev přišlo nové nahlášení obsahu.', 'Adresa: {url}\nDůvod: {category}\nOznamovatel: {reporter}'],
+      quote: { label: 'Vysvětlení', param: 'explanation' },
+      button: 'Otevřít v administraci',
+      after: ['Na nahlášení je potřeba reagovat bez zbytečného odkladu.'],
+    },
+    reportReceived: {
+      subject: 'Vaše nahlášení jsme přijali',
+      title: 'Vaše nahlášení jsme přijali',
+      body: ['Děkujeme za nahlášení obsahu na adrese {url} (důvod: {category}).', 'Nahlášení posoudí člověk bez zbytečného odkladu. O rozhodnutí vás budeme informovat e-mailem.'],
+      after: ['Číslo nahlášení: {id}. Pokud chcete něco doplnit, odpovězte na tento e-mail.'],
+    },
+    reportDecision: {
+      subject: 'Rozhodnutí o vašem nahlášení',
+      title: 'Vaše nahlášení jsme vyřídili',
+      body: ['Nahlášení obsahu na adrese {url} (číslo {id}) jsme posoudili.'],
+      quote: { label: 'Rozhodnutí', param: 'resolution' },
+      after: ['Rozhodl o něm člověk, bez použití automatizovaných nástrojů. Pokud s rozhodnutím nesouhlasíte, odpovězte na tento e-mail nebo napište na {contact}. Tím není dotčeno vaše právo obrátit se na soud.'],
+    },
     measure: {
       subject: 'Opatření k vašemu účtu freepages.dev',
       title: 'Opatření k vašemu účtu',
@@ -142,6 +163,27 @@ const TEMPLATES = {
       body: ['A new site was just published on freepages.dev: {url}', 'Owner: {owner}\nFiles: {files}, size: {size}\nPublished via: {via}'],
       button: 'Open the site',
       after: ['Manage sites in the admin panel: {admin}'],
+    },
+    adminReport: {
+      subject: 'Report: {site}',
+      title: 'New report about {site}',
+      body: ['A new content report arrived on freepages.dev.', 'Address: {url}\nReason: {category}\nReporter: {reporter}'],
+      quote: { label: 'Explanation', param: 'explanation' },
+      button: 'Open in the admin panel',
+      after: ['Reports need to be handled without undue delay.'],
+    },
+    reportReceived: {
+      subject: 'We received your report',
+      title: 'We received your report',
+      body: ['Thank you for reporting the content at {url} (reason: {category}).', 'A person will review the report without undue delay. We will let you know the decision by e-mail.'],
+      after: ['Report number: {id}. To add anything, reply to this e-mail.'],
+    },
+    reportDecision: {
+      subject: 'Decision on your report',
+      title: 'We have handled your report',
+      body: ['We have reviewed your report about the content at {url} (number {id}).'],
+      quote: { label: 'Decision', param: 'resolution' },
+      after: ['The decision was made by a person, without automated tools. If you disagree, reply to this e-mail or write to {contact}. This does not affect your right to go to court.'],
     },
     measure: {
       subject: 'A measure concerning your freepages.dev account',
@@ -238,7 +280,7 @@ function render(lang, kind, params) {
     button: tpl.button && fill(tpl.button),
     href: tpl.buttonHref ? fill(tpl.buttonHref) : params.link,
     danger: tpl.danger,
-    quote: tpl.quote && { label: tpl.quote.label, text: String(params[tpl.quote.param] ?? '') },
+    quote: tpl.quote && String(params[tpl.quote.param] ?? '').trim() ? { label: tpl.quote.label, text: String(params[tpl.quote.param]) } : null,
     footer: all.footer,
   };
   const text = [

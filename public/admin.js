@@ -19,7 +19,7 @@ async function load() {
     throw err;
   }
   renderWhitelist();
-  await Promise.all([siteList.reset(), userList.reset()]);
+  await Promise.all([siteList.reset(), userList.reset(), reportList.reset()]);
 }
 
 const cell = (tr, i) => tr.children[i];
@@ -160,6 +160,81 @@ async function askReason(text, hasOwner, { title, ok }) {
     placeholder: t('admin.reasonPlaceholder'),
   });
 }
+
+/* ---------- reports ---------- */
+
+const reportList = infiniteList({
+  list: $('#report-rows'),
+  after: $('#report-rows').closest('.table-wrap'),
+  empty: $('#reports-empty'),
+  load: (cursor) => api(`/admin/reports?${new URLSearchParams({ status: $('#show-closed-reports').checked ? 'all' : 'open', ...(cursor ? { cursor } : {}) })}`),
+  render: reportRow,
+  onPage: (page) => {
+    $('#count-reports').textContent = page.open;
+    $('#count-reports').classList.toggle('count-alert', page.open > 0);
+  },
+});
+
+function reportRow(report) {
+  const tr = document.createElement('tr');
+  tr.dataset.id = report.id;
+  if (report.status === 'closed') tr.classList.add('dim');
+  tr.innerHTML = '<td><div class="site-name"><span></span> <span class="chip"></span></div><a class="site-url" target="_blank" rel="noopener noreferrer"></a><p class="muted small report-when"></p><p class="report-text"></p></td><td></td><td class="actions"></td>';
+  $('.site-name span', tr).textContent = report.site?.name || report.siteName || t('admin.noSite');
+  $('.site-name .chip', tr).textContent = t(`report.cat.${report.category}`);
+  if (report.category === 'csam' || report.category === 'phishing' || report.category === 'malware') $('.site-name .chip', tr).classList.add('chip-danger');
+  if (report.site?.deletedAt) $('.site-name', tr).insertAdjacentHTML('beforeend', `<span class="chip chip-danger">${t('admin.deletedChip')}</span>`);
+  if (report.status === 'closed') $('.site-name', tr).insertAdjacentHTML('beforeend', `<span class="chip">${t('admin.reportClosed')}</span>`);
+  $('.site-url', tr).textContent = report.url;
+  // Only web addresses become links; anything else stays text.
+  if (/^https?:\/\//i.test(report.url)) $('.site-url', tr).href = report.url;
+  $('.report-when', tr).textContent = `#${report.id} · ${formatDateTime(report.createdAt)}`;
+  $('.report-text', tr).textContent = report.explanation + (report.resolution ? `\n\n→ ${report.resolution}` : '');
+  if (report.reporterEmail) {
+    cell(tr, 1).innerHTML = '<div class="owner"><b></b><span class="muted small"></span><code class="muted small"></code></div>';
+    $('b', cell(tr, 1)).textContent = report.reporterName || '';
+    $('span', cell(tr, 1)).textContent = report.reporterEmail;
+  } else {
+    cell(tr, 1).innerHTML = `<div class="owner"><span class="muted">${t('admin.anonymous')}</span><code class="muted small"></code></div>`;
+  }
+  $('code', cell(tr, 1)).textContent = report.ip || '';
+  const actions = [];
+  if (report.status === 'open') actions.push(button(t('admin.reportClose'), 'close', 'btn-accent'));
+  if (report.site) actions.push(button(t('admin.files'), 'files'));
+  const more = [];
+  if (report.status === 'closed') more.push([t('admin.reportReopen'), 'reopen']);
+  if (report.site && !report.site.deletedAt) more.push([t('row.delete'), 'delete-site', 'btn-danger']);
+  if (more.length) actions.push(moreMenu(more));
+  cell(tr, 2).innerHTML = `<div class="actions-wrap">${actions.join('')}</div>`;
+  return tr;
+}
+
+$('#report-rows').addEventListener('click', async (e) => {
+  const el = e.target.closest('button[data-action]');
+  if (!el) return;
+  const report = reportList.find((r) => r.id === Number(el.closest('tr').dataset.id));
+  try {
+    if (el.dataset.action === 'files') return await showFiles(report.site);
+    if (el.dataset.action === 'close') {
+      const text = `${t('admin.reportCloseText')}${report.reporterEmail ? `\n\n${t('admin.reportCloseMail', { email: report.reporterEmail })}` : ''}`;
+      const resolution = await uiDialog({ title: t('admin.reportCloseTitle'), ok: t('admin.reportClose'), multiline: true, optional: !report.reporterEmail, input: '', text });
+      if (resolution === null) return;
+      await api(`/admin/reports/${report.id}/close`, { method: 'POST', json: { resolution } });
+      toast(t('admin.reportClosedToast'));
+    } else if (el.dataset.action === 'reopen') {
+      await api(`/admin/reports/${report.id}/reopen`, { method: 'POST' });
+    } else if (el.dataset.action === 'delete-site') {
+      const { name, id } = report.site;
+      const reason = await askReason(t('admin.deleteConfirm', { name, days: config.retentionDays }), Boolean(report.site.ownerId), { title: t('delete.title', { name }), ok: t('delete.ok') });
+      if (reason === null) return;
+      await api(`/admin/sites/${id}/delete`, { method: 'POST', json: { reason } });
+      toast(t('admin.deleted', { name }));
+    }
+    await load();
+  } catch (err) {
+    uiError(err);
+  }
+});
 
 /* ---------- users ---------- */
 
@@ -437,6 +512,9 @@ const lists = { sites: siteList, users: userList };
 for (const el of document.querySelectorAll('.filter')) el.addEventListener('input', debounce(() => lists[el.dataset.for].reset()));
 $('#show-deleted-sites').addEventListener('change', () => siteList.reset());
 $('#show-deleted-users').addEventListener('change', () => userList.reset());
+$('#show-closed-reports').addEventListener('change', () => reportList.reset());
+// The link in the e-mail about a new report opens its tab.
+if (location.hash === '#reports') showTab('reports');
 
 $('#logout').addEventListener('click', async () => {
   await api('/auth/logout', { method: 'POST' });
