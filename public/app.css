@@ -972,7 +972,7 @@ textarea:focus { border-color: var(--teal-2); box-shadow: 0 0 0 4px var(--ring);
 @media (max-width: 860px) {
   .files-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 2fr) minmax(0, 3fr); }
 }
-.report { width: 100%; max-width: 720px; padding: 30px; border-radius: var(--r-lg); }
+.report { width: 100%; padding: 30px; border-radius: var(--r-lg); }
 .report form { display: grid; gap: 14px; }
 .report .row { flex-wrap: nowrap; }
 .report .muted.small, .report .consent { margin: 0; }
