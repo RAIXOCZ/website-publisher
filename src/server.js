@@ -23,6 +23,7 @@ const stats = require('./stats');
 const reports = require('./reports');
 const spam = require('./spam');
 const review = require('./review');
+const announce = require('./announce');
 const exporter = require('./export');
 const { langOf, t } = require('./i18n');
 
@@ -817,6 +818,27 @@ admin.post('/sites/:id/review', async (req, res) => {
   if (!after?.ai_checked_at || after.ai_checked_at === site.ai_checked_at) return fail(req, res, 502, 'reviewFailed');
   res.json({ verdict: after.ai_verdict, reason: after.ai_reason });
 });
+// Announcements to every account: a change of the terms or a general notice.
+admin.get('/announcements', (req, res) => res.json({ items: announce.list(), recipients: announce.recipientCount() }));
+const announceFail = (req, res, err) => {
+  if (!(err instanceof announce.AnnounceError)) throw err;
+  return res.status(err.code === 'announceSentBefore' ? 409 : 400).json({ error: t(langOf(req), err.code), code: err.code, ...err.details });
+};
+admin.post('/announcements/preview', (req, res) => {
+  try {
+    res.json(announce.preview(req.body || {}));
+  } catch (err) {
+    announceFail(req, res, err);
+  }
+});
+admin.post('/announcements', (req, res) => {
+  try {
+    const body = req.body || {};
+    res.json(announce.create(body, { userId: accounts.currentUser(req).id, ip: ipOf(req), onlyNew: body.onlyNew === true, again: body.again === true }));
+  } catch (err) {
+    announceFail(req, res, err);
+  }
+});
 admin.post('/sites/:id/reset-password', (req, res) => {
   const site = adminSite(req, res);
   if (!site) return;
@@ -1029,6 +1051,7 @@ app.use((err, req, res, _next) => {
 
 db.open();
 sites.init().then(() => {
+  announce.init();
   const housekeeping = () =>
     accounts
       .cleanup()

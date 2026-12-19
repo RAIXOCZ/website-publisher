@@ -29,6 +29,7 @@
               <button type="button" role="tab" data-tab="users" aria-selected="false"><span data-i18n="admin.tabUsers">Uživatelé</span></button>
               <button type="button" role="tab" data-tab="spam" aria-selected="false"><span data-i18n="admin.tabSpam">Spam</span> <span class="count" id="count-spam" hidden>0</span></button>
               <button type="button" role="tab" data-tab="visits" aria-selected="false"><span data-i18n="stats.title">Návštěvnost</span></button>
+              <button type="button" role="tab" data-tab="announce" aria-selected="false"><span data-i18n="announce.tab">Oznámení</span></button>
               <button type="button" role="tab" data-tab="whitelist" aria-selected="false"><span data-i18n="admin.tabWhitelist">IP whitelist</span></button>
             </nav>
             <div class="side-foot">
@@ -135,6 +136,42 @@
 
         <section class="table-panel glass" data-panel="visits" hidden>
           <div id="visits"></div>
+        </section>
+
+        <section class="table-panel glass" data-panel="announce" hidden>
+          <p class="muted" data-i18n="announce.intro">E-mail všem účtům: změna podmínek použití, nebo obecné oznámení. Každý ho dostane jen jednou.</p>
+          <form class="announce-form" id="announce-form">
+            <div class="segmented" role="group" id="announce-kind">
+              <button type="button" data-kind="terms" aria-pressed="true" data-i18n="announce.kindTerms">Změna podmínek</button>
+              <button type="button" data-kind="notice" aria-pressed="false" data-i18n="announce.kindNotice">Obecné oznámení</button>
+            </div>
+            <label class="labeled terms-only"><span data-i18n="announce.effective">Nové podmínky platí od</span><input type="date" name="effectiveOn" required></label>
+            <p class="small muted terms-only" id="announce-date-hint"></p>
+            <div class="announce-cols">
+              <div>
+                <label class="labeled"><span data-i18n="announce.subjectCs">Předmět (česky)</span><input type="text" name="subjectCs" maxlength="200" required></label>
+                <label class="labeled"><span id="announce-text-cs-label"></span><textarea name="textCs" rows="6" required></textarea></label>
+              </div>
+              <div>
+                <label class="labeled"><span data-i18n="announce.subjectEn">Předmět (anglicky)</span><input type="text" name="subjectEn" maxlength="200" required></label>
+                <label class="labeled"><span id="announce-text-en-label"></span><textarea name="textEn" rows="6" required></textarea></label>
+              </div>
+            </div>
+            <label class="labeled"><span data-i18n="announce.link">Odkaz (nepovinný)</span><input type="text" name="link" maxlength="500" autocomplete="off" spellcheck="false"></label>
+            <p class="notice warn" id="announce-earlier" hidden></p>
+            <div class="row">
+              <button class="btn" type="button" id="announce-preview" data-i18n="announce.preview">Náhled e-mailu</button>
+              <button class="btn btn-primary" type="submit" id="announce-send"></button>
+            </div>
+          </form>
+          <h3 data-i18n="announce.history">Odeslaná oznámení</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th data-i18n="announce.thWhen">Kdy</th><th data-i18n="announce.thWhat">Oznámení</th><th data-i18n="announce.thState">Stav</th></tr></thead>
+              <tbody id="announce-rows"></tbody>
+            </table>
+            <div class="empty" id="announce-empty" hidden data-i18n="announce.empty">Zatím žádná oznámení.</div>
+          </div>
         </section>
 
         <section class="table-panel glass" data-panel="whitelist" hidden>

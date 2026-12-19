@@ -243,7 +243,7 @@ label { display: block; font-weight: 600; margin-bottom: 8px; }
 .labeled { display: flex; flex-direction: column; gap: 6px; margin: 0; font-size: 14px; min-width: 0; }
 .labeled > input { font-weight: 400; }
 .row.align-end { align-items: flex-end; }
-input[type='text'], input[type='password'], input[type='email'], input[type='search'] {
+input[type='text'], input[type='password'], input[type='email'], input[type='search'], input[type='date'] {
   -webkit-appearance: none; appearance: none;
   width: 100%;
   padding: 11px 14px;
@@ -1140,3 +1140,13 @@ textarea:focus { border-color: var(--teal-2); box-shadow: 0 0 0 4px var(--ring);
 #spam-count { margin-left: 2px; color: var(--danger); }
 [data-panel=sites] .toolbar .filter { flex: 1 1 160px; min-width: 0; }
 @media (max-width: 640px) { .owner-email { max-width: none; white-space: normal; overflow-wrap: anywhere; } }
+
+/* Announcements to every account */
+.announce-form { display: grid; gap: 14px; margin: 14px 0 28px; max-width: 900px; }
+.announce-form .terms-only[hidden] { display: none; }
+.announce-form .labeled > textarea { font-weight: 400; }
+.announce-form input[type='date'] { max-width: 220px; }
+.announce-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.announce-cols > div { display: grid; gap: 14px; align-content: start; }
+.warn-text { color: var(--danger); }
+@media (max-width: 720px) { .announce-cols { grid-template-columns: 1fr; } }

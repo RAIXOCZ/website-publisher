@@ -159,6 +159,34 @@ CREATE TABLE IF NOT EXISTS takedowns (
   created_at TEXT NOT NULL
 );
 
+-- E-mails from the admin to every account: a change of the terms or a
+-- general notice. Each recipient is a row, so sending resumes after a
+-- restart and nobody gets the same notice twice.
+CREATE TABLE IF NOT EXISTS announcements (
+  id INTEGER PRIMARY KEY,
+  kind TEXT NOT NULL,            -- 'terms' or 'notice'
+  subject_cs TEXT NOT NULL,
+  subject_en TEXT NOT NULL,
+  text_cs TEXT NOT NULL,
+  text_en TEXT NOT NULL,
+  effective_on TEXT,             -- terms: the day the new version applies (YYYY-MM-DD)
+  link TEXT,
+  created_at TEXT NOT NULL,
+  created_by INTEGER,
+  status TEXT NOT NULL,          -- 'sending', 'paused' (quota), 'done'
+  next_try_at TEXT,
+  last_error TEXT,
+  finished_at TEXT
+);
+CREATE TABLE IF NOT EXISTS announcement_recipients (
+  announcement_id INTEGER NOT NULL,
+  user_id INTEGER NOT NULL,
+  email TEXT NOT NULL,
+  sent_at TEXT,
+  error TEXT,
+  PRIMARY KEY (announcement_id, user_id)
+);
+
 CREATE TABLE IF NOT EXISTS ip_whitelist (
   ip TEXT PRIMARY KEY,
   note TEXT NOT NULL DEFAULT '',

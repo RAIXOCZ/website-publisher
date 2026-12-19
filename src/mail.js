@@ -317,4 +317,91 @@ async function send({ to, lang = 'cs', kind, params = {} }) {
   if (!res.ok) throw new Error(`Resend responded ${res.status}: ${await res.text()}`);
 }
 
-module.exports = { send, outbox, measureText, render };
+/**
+ * An announcement to every account (see announce.js), Czech first and the
+ * English version below it. `a` has kind ('terms' or 'notice'), subjects,
+ * texts, effective_on and link.
+ */
+function renderAnnouncement(a) {
+  const date = (lang) =>
+    a.effective_on ? new Date(`${a.effective_on}T12:00:00Z`).toLocaleDateString(lang === 'en' ? 'en-GB' : 'cs-CZ', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : '';
+  const paragraphs = (text) => String(text || '').split(/\n\s*\n/).map((t) => t.trim()).filter(Boolean);
+  const terms = a.kind === 'terms';
+  const link = a.link || (terms ? `${config.PUBLIC_URL}/podminky` : '');
+  const cs = terms
+    ? {
+        intro: [`Od ${date('cs')} platí nové podmínky použití služby freepages.dev.`],
+        label: 'Co se mění',
+        button: 'Přečíst nové podmínky',
+        after: [`Se změnou nemusíte souhlasit: do ${date('cs')} můžete smlouvu vypovědět smazáním účtu nebo e-mailem na ${config.ABUSE_EMAIL}. Pokud tak neučiníte, platí pro vás od tohoto dne nová verze.`],
+      }
+    : { intro: [], button: 'Více informací', after: [] };
+  const en = terms
+    ? {
+        intro: `The new freepages.dev terms of use apply from ${date('en')}.`,
+        label: 'What changes',
+        button: `Read the new terms: ${link}`,
+        after: `You do not have to accept the change: until ${date('en')} you can end the contract by deleting your account or by e-mail to ${config.ABUSE_EMAIL}. Otherwise the new version applies to you from that day.`,
+      }
+    : { intro: '', button: link ? `More information: ${link}` : '', after: '' };
+  const english = [
+    `In English: ${a.subject_en}`,
+    ...[en.intro, ...(terms ? [`${en.label}:`] : []), ...paragraphs(a.text_en), en.button, en.after].filter(Boolean),
+  ];
+  const parts = {
+    subject: a.subject_cs === a.subject_en ? a.subject_cs : `${a.subject_cs} / ${a.subject_en}`,
+    title: a.subject_cs,
+    greeting: TEMPLATES.cs.greeting,
+    body: terms ? cs.intro : paragraphs(a.text_cs),
+    quote: terms ? { label: cs.label, text: a.text_cs } : null,
+    button: link ? cs.button : null,
+    href: link,
+    after: [...cs.after, ...english],
+    footer: TEMPLATES.cs.footer,
+  };
+  const text = [
+    parts.greeting,
+    ...parts.body,
+    ...(parts.quote ? [`${parts.quote.label}:\n${parts.quote.text}`] : []),
+    ...(parts.button ? [`${parts.button}: ${parts.href}`] : []),
+    ...parts.after,
+    `freepages.dev, ${config.PUBLIC_URL}`,
+  ].join('\n\n');
+  return { subject: parts.subject, text, html: htmlEmail('cs', parts, parts.body[0] || parts.quote?.text || '') };
+}
+
+/**
+ * Sends up to 100 e-mails in one request (Resend's batch API). Each message
+ * is { to, kind, subject, text, html }. Returns the indexes that failed,
+ * with why; throws on errors that stop the whole batch (err.code is
+ * Resend's error name, e.g. daily_quota_exceeded or rate_limit_exceeded).
+ * `key` makes a retried request safe: Resend sends it only once.
+ */
+async function sendBatch(messages, { key } = {}) {
+  if (!config.RESEND_API_KEY) {
+    if (config.MAIL_DEV_OUTBOX) for (const m of messages) outbox.push({ ...m, lang: 'cs', params: {}, at: new Date().toISOString() });
+    else console.log(`[mail] ${messages.length} × ${messages[0]?.kind} not sent (RESEND_API_KEY is not set)`);
+    return [];
+  }
+  const res = await fetch('https://api.resend.com/emails/batch', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${config.RESEND_API_KEY}`,
+      'Content-Type': 'application/json',
+      // One bad address does not stop the others.
+      'x-batch-validation': 'permissive',
+      ...(key ? { 'Idempotency-Key': key } : {}),
+    },
+    body: JSON.stringify(messages.map((m) => ({ from: config.MAIL_FROM, to: [m.to], reply_to: config.ABUSE_EMAIL, subject: m.subject, text: m.text, html: m.html }))),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(`Resend responded ${res.status}: ${body.message || ''}`);
+    err.status = res.status;
+    err.code = body.name || '';
+    throw err;
+  }
+  return Array.isArray(body.errors) ? body.errors : [];
+}
+
+module.exports = { send, sendBatch, renderAnnouncement, outbox, measureText, render };

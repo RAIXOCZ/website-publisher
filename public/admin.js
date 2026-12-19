@@ -688,8 +688,126 @@ new ResizeObserver(drawSpamChart).observe($('#spam-stats .chart'));
 
 // Built when the tab is first opened, over the active sites.
 let visits = null;
+/* ---------- announcements ---------- */
+
+const announceForm = $('#announce-form');
+const announceState = { kind: 'terms', items: [], recipients: 0, timer: null };
+const field = (name) => announceForm.elements[name];
+const formatDay = (day) => new Date(`${day}T12:00:00Z`).toLocaleDateString(LANG, { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+const isoDay = (days) => new Date(Date.now() + days * 86400_000).toISOString().slice(0, 10);
+const TERMS_DEFAULTS = { subjectCs: 'Změna podmínek použití freepages.dev', subjectEn: 'Changes to the freepages.dev terms of use' };
+
+function setAnnounceKind(kind) {
+  announceState.kind = kind;
+  for (const b of $('#announce-kind').children) b.setAttribute('aria-pressed', String(b.dataset.kind === kind));
+  for (const el of announceForm.querySelectorAll('.terms-only')) el.hidden = kind !== 'terms';
+  field('effectiveOn').required = kind === 'terms';
+  $('#announce-text-cs-label').textContent = t(kind === 'terms' ? 'announce.changesCs' : 'announce.textCs');
+  $('#announce-text-en-label').textContent = t(kind === 'terms' ? 'announce.changesEn' : 'announce.textEn');
+  // The usual subject of a terms change; a notice starts empty.
+  for (const [name, value] of Object.entries(TERMS_DEFAULTS)) {
+    if (kind === 'terms' && !field(name).value) field(name).value = value;
+    if (kind === 'notice' && field(name).value === value) field(name).value = '';
+  }
+  field('link').placeholder = kind === 'terms' ? `${location.origin}/podminky` : 'https://';
+  checkAnnounce();
+}
+
+const announceInput = () => ({
+  kind: announceState.kind,
+  ...Object.fromEntries(['effectiveOn', 'subjectCs', 'subjectEn', 'textCs', 'textEn', 'link'].map((n) => [n, field(n).value.trim()])),
+});
+
+// Warns when the same announcement went out before, and about the 30 days.
+function checkAnnounce() {
+  const a = announceInput();
+  const days = a.effectiveOn ? Math.round((Date.parse(a.effectiveOn) - Date.parse(isoDay(0))) / 86400_000) : null;
+  $('#announce-date-hint').textContent = days != null && days < 30 ? t('announce.dateShort', { days }) : t('announce.dateHint');
+  $('#announce-date-hint').classList.toggle('warn-text', days != null && days < 30);
+  const same = announceState.items.filter((b) =>
+    b.kind === a.kind && (a.kind === 'terms' ? b.effectiveOn === a.effectiveOn : b.subjectCs.trim().toLowerCase() === a.subjectCs.toLowerCase()));
+  const last = same[0];
+  $('#announce-earlier').hidden = !last;
+  if (last) $('#announce-earlier').textContent = t('announce.sentBefore', { date: formatDateTime(last.createdAt), n: last.sent, times: same.length });
+  $('#announce-send').textContent = t('announce.send', { n: announceState.recipients });
+}
+
+function announceStatus(a) {
+  if (a.status === 'done') return t(a.failed ? 'announce.doneFailed' : 'announce.done', { sent: a.sent, total: a.total, failed: a.failed });
+  if (a.status === 'paused') {
+    const why = a.lastError === 'daily_quota_exceeded' ? t('announce.dailyQuota') : a.lastError === 'monthly_quota_exceeded' ? t('announce.monthlyQuota') : a.lastError;
+    return t('announce.paused', { sent: a.sent, total: a.total, why, at: formatDateTime(a.nextTryAt) });
+  }
+  return t('announce.sending', { sent: a.sent, total: a.total });
+}
+
+async function loadAnnouncements() {
+  const data = await api('/admin/announcements');
+  announceState.items = data.items;
+  announceState.recipients = data.recipients;
+  $('#announce-rows').replaceChildren(...data.items.map((a) => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = '<td></td><td><b></b><p class="small muted"></p></td><td></td>';
+    tr.children[0].textContent = formatDateTime(a.createdAt);
+    $('b', tr).textContent = a.subjectCs;
+    $('p', tr).textContent = a.kind === 'terms' ? t('announce.termsFrom', { date: formatDay(a.effectiveOn) }) : t('announce.kindNotice');
+    tr.children[2].textContent = announceStatus(a);
+    return tr;
+  }));
+  $('#announce-empty').hidden = data.items.length > 0;
+  checkAnnounce();
+  // While something is being sent, keep the progress fresh.
+  clearTimeout(announceState.timer);
+  if (data.items.some((a) => a.status !== 'done') && !$('[data-panel=announce]').hidden) {
+    announceState.timer = setTimeout(() => loadAnnouncements().catch(() => {}), 3000);
+  }
+}
+
+for (const b of $('#announce-kind').children) b.addEventListener('click', () => setAnnounceKind(b.dataset.kind));
+announceForm.addEventListener('input', debounce(checkAnnounce, 150));
+$('#announce-preview').addEventListener('click', async () => {
+  const tab = window.open('', '_blank');
+  try {
+    const { html } = await api('/admin/announcements/preview', { method: 'POST', json: announceInput() });
+    if (tab) tab.location.href = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+  } catch (err) {
+    tab?.close();
+    uiError(err);
+  }
+});
+announceForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const input = announceInput();
+  try {
+    if (!(await uiConfirm(t('announce.confirm', { n: announceState.recipients }), { title: input.subjectCs, ok: t('announce.sendOk') }))) return;
+    try {
+      await api('/admin/announcements', { method: 'POST', json: input });
+    } catch (err) {
+      if (err.data?.code !== 'announceSentBefore') throw err;
+      // Sent before: only to accounts that did not get it, or not at all.
+      const last = err.data.earlier.at(-1);
+      const text = t('announce.againText', { date: formatDateTime(last.createdAt), n: last.sent });
+      if (!err.data.newRecipients) return await uiAlert(`${text}
+
+${t('announce.nobodyNew')}`, { title: t('announce.againTitle') });
+      if (!(await uiConfirm(`${text}
+
+${t('announce.onlyNewText', { n: err.data.newRecipients })}`, { title: t('announce.againTitle'), ok: t('announce.onlyNew', { n: err.data.newRecipients }) }))) return;
+      await api('/admin/announcements', { method: 'POST', json: { ...input, onlyNew: true } });
+    }
+    toast(t('announce.started'));
+    await loadAnnouncements();
+  } catch (err) {
+    uiError(err);
+  }
+});
+field('effectiveOn').value = isoDay(30);
+field('effectiveOn').min = isoDay(1);
+setAnnounceKind('terms');
+
 function showTab(tab) {
   if (tab === 'spam') loadSpam().catch(uiError);
+  if (tab === 'announce') loadAnnouncements().catch(uiError);
   if (tab === 'visits') {
     if (visits) visits.reload();
     else visits = statsPanel($('#visits'), { endpoint: '/admin/stats', sites: '/admin/sites', siteCount: data.activeSites });
