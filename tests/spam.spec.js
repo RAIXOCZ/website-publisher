@@ -171,3 +171,28 @@ test('the admin exports the addresses as CSV and every live site as a .zip', asy
   expect(entries[`${flagged}/index.html`]).toContain('partner11.example');
   expect(entries['sites.csv']).toContain(`${clean},`);
 });
+
+test('pages written to promote one outside site are flagged; a single ordinary link is not', async ({ request }) => {
+  const robots = async (name) => (await request.get(`/${name}/`)).headers()['x-robots-tag'];
+  const article = (link) => `<h1>Notes</h1><p>${'Useful words about the topic. '.repeat(60)}</p>${link}`;
+
+  // An article about the owner's own business (the site name matches the promoted host).
+  const own = `${unique('acme')}-bakery`;
+  expect((await publishViaApi(request, own, article('<a href="https://www.acmebakery.example/">best bakery</a>'))).status).toBe(200);
+  expect(await robots(own)).toBe('noindex, nofollow');
+
+  // A stub with a keyword link and almost no text.
+  const thin = unique('stub');
+  expect((await publishViaApi(request, thin, '<h1>Calories</h1><p>Use the <a href="https://calories.example/">calorie calculator</a>.</p>')).status).toBe(200);
+  expect(await robots(thin)).toBe('noindex, nofollow');
+
+  // A copy of another site (canonical address there).
+  const mirror = unique('mirror');
+  expect((await publishViaApi(request, mirror, `<link rel="canonical" href="https://taxi.example/"><p>${'Rides. '.repeat(100)}</p>`)).status).toBe(200);
+  expect(await robots(mirror)).toBe('noindex, nofollow');
+
+  // An ordinary page with one link to someone else's site stays visible.
+  const fine = unique('fine');
+  expect((await publishViaApi(request, fine, article('<a href="https://ourschool.example/">our school</a>'))).status).toBe(200);
+  expect(await robots(fine)).toBeUndefined();
+});

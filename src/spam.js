@@ -17,7 +17,7 @@ const path = require('path');
 // often on link spam: gambling, pills, adult, loans, bought SEO. Each one
 // starts at the beginning of a word; a few must also end there.
 const SPAM_WORDS = [
-  'casino', 'kasino', 'gacor', 'togel', 'judi\\b', 'sbobet', 'slot online', 'slot88', 'situs slot', 'bandar\\b',
+  'casino', 'kasino', 'gacor', 'togel', 'judi\\b', 'sbobet', 'slot online', 'slot88', 'situs slot', 'bandar togel',
   'sportsbook', 'betting', 'sázkov', 'viagra', 'cialis', 'levitra', 'kamagra', 'tramadol', 'xanax',
   'porn', 'xxx\\b', 'escort', 'onlyfans', 'payday loan', 'půjčka ihned', 'nebankovní půjčk',
   'backlinks?\\b', 'buy followers', 'seo services?\\b', 'replica watch', 'essay writing service',
@@ -29,10 +29,21 @@ const WORD_RE = new RegExp(`\\b(?:${SPAM_WORDS.join('|')})`, 'gi');
 const COMMON_HOSTS = [
   'github.com', 'gitlab.com', 'linkedin.com', 'x.com', 'twitter.com', 'instagram.com', 'facebook.com',
   'youtube.com', 'youtu.be', 'tiktok.com', 'wikipedia.org', 'google.com', 'apple.com', 'spotify.com',
-  'medium.com', 'behance.net', 'dribbble.com', 'mastodon.social', 'bsky.app', 'discord.gg', 'reddit.com',
+  'medium.com', 'behance.net', 'dribbble.com', 'mastodon.social', 'bsky.app', 'discord.gg', 'discord.com', 'reddit.com',
   'npmjs.com', 'pypi.org', 'stackoverflow.com', 'mozilla.org', 'w3.org', 'freepages.dev',
 ];
 const isCommon = (host) => COMMON_HOSTS.some((h) => host === h || host.endsWith(`.${h}`));
+
+// E-mail services for throwaway or automated (AI agent) accounts. Seen on
+// the spam published so far.
+const THROWAWAY_MAIL = [
+  'grokbot.com', 'sharklasers.com', 'guerrillamail.com', 'guerrillamail.net', 'guerrillamail.org', 'grr.la',
+  'mailinator.com', 'yopmail.com', '10minutemail.com', 'temp-mail.org', 'tempmail.com', 'dispostable.com',
+  'trashmail.com', 'getnada.com', 'maildrop.cc', 'mailpoof.com', 'fldubai.com',
+];
+
+// Raised when the rules change: every site is then checked again once.
+const RULES_VERSION = 2;
 
 const LIMITS = { files: 300, fileBytes: 2 * 1024 * 1024, totalBytes: 10 * 1024 * 1024 };
 // A page counts as "mostly links" with this many links to other (not common)
@@ -70,12 +81,43 @@ async function htmlFiles(dir) {
   return found;
 }
 
+// "omf.com.au" -> ["omf", "com", "au"] without "www": compared with the
+// site name and the owner's e-mail.
+const labels = (host) => host.replace(/^www\./, '').split('.');
+const stemOf = (host) => {
+  const parts = labels(host);
+  // the label before a public suffix like .com, .co.uk, .com.au
+  const i = parts.length > 2 && /^(co|com|org|net|gov|ac)$/.test(parts.at(-2)) ? parts.length - 3 : parts.length - 2;
+  return parts.slice(0, Math.max(1, i + 1)).join('');
+};
+const emailDomain = (email) => String(email || '').toLowerCase().split('@')[1] || '';
+
 /**
- * Reads the pages of a site and returns null, or why it looks like link
- * spam: { words: [...], links, domains, redirect }. Only the fields that
- * apply are set.
+ * Whether the site promotes the owner's own business: the promoted host
+ * shares a word with the site name, or is the owner's e-mail domain.
  */
-async function scan(dir) {
+function promotesOwn(host, { siteName = '', ownerEmail = '' } = {}) {
+  const stem = stemOf(host);
+  const domain = emailDomain(ownerEmail);
+  if (domain && (host === domain || host.endsWith(`.${domain}`) || stem === stemOf(domain))) return true;
+  const local = String(ownerEmail).toLowerCase().split('@')[0].split('+')[0].replace(/[^a-z0-9]/g, '');
+  const words = String(siteName).toLowerCase().split('-').filter(Boolean);
+  if (words.some((w) => (w.length >= 4 ? stem.includes(w) || w.includes(stem) : w === stem))) return true;
+  return stem.length >= 5 && local.includes(stem);
+}
+
+/**
+ * Reads the pages of a site and returns null, or why it looks like spam.
+ * Link spam: { words: [...], links, domains, redirect }. Paid-link and
+ * parasite pages that promote one outside site: { promotes, own, thin,
+ * mirror, apk, account }. Only the fields that apply are set, plus
+ * `targets`, the hosts it links to most.
+ * `owner` is { siteName, ownerEmail, ownerName } when known.
+ */
+async function scan(dir, owner = {}) {
+  let ownWordsTotal = 0;
+  let mirror = null; // canonical address on another host
+  let apk = null; // an app download from another host
   const words = new Map();
   let total = 0;
   let worstPage = null; // the page with the most links to other hosts
@@ -108,6 +150,12 @@ async function scan(dir) {
       targets.set(host, (targets.get(host) || 0) + 1);
     }
     const ownWords = text ? text.split(' ').length : 0;
+    ownWordsTotal += ownWords;
+    const canonical = /<link\b[^>]*rel\s*=\s*["']?canonical[^>]*>/i.exec(html);
+    const canonicalHost = canonical && hostOf(HREF_RE.exec(canonical[0])?.slice(1).find((v) => v != null));
+    if (canonicalHost && !canonicalHost.endsWith('freepages.dev') && !mirror) mirror = canonicalHost;
+    const app = /href\s*=\s*["']?((?:https?:)?\/\/[^"'\s>]+\.apk)\b/i.exec(html);
+    if (app && !apk) apk = hostOf(app[1]);
     if (links >= LINKS_MIN && ownWords / links < WORDS_PER_LINK && (!worstPage || links > worstPage.links)) {
       worstPage = { links, domains: hosts.size };
     }
@@ -122,6 +170,26 @@ async function scan(dir) {
   if (wordsInLinks || count >= 3) reason.words = [...words.keys()].slice(0, 5);
   if (worstPage) Object.assign(reason, worstPage);
   if (redirect) reason.redirect = redirect;
+
+  // One outside site gets most of the links: score what points to a page
+  // written to promote it. Two signals or more flag the site.
+  const ranked = [...targets].sort((a, b) => b[1] - a[1]);
+  const linkTotal = ranked.reduce((sum, [, n]) => sum + n, 0);
+  // The only outside host, or one with at least 2 links and half of them.
+  const top = ranked[0];
+  const promoted = top && (ranked.length === 1 || (top[1] >= 2 && top[1] / linkTotal >= 0.5)) ? top[0] : null;
+  if (promoted || mirror || apk) {
+    const signals = {};
+    if (promoted && promotesOwn(promoted, owner)) signals.own = true;
+    if (promoted && ownWordsTotal < 80) signals.thin = true;
+    if (mirror) signals.mirror = mirror;
+    if (apk) signals.apk = apk;
+    const domain = emailDomain(owner.ownerEmail);
+    if (THROWAWAY_MAIL.some((d) => domain === d || domain.endsWith(`.${d}`))) signals.account = 'throwaway';
+    else if (/\bseo\b/i.test(`${owner.ownerName || ''} ${String(owner.ownerEmail || '').split('@')[0].replace(/[._+-]/g, ' ')}`)) signals.account = 'seo';
+    const score = (promoted ? 1 : 0) + Object.keys(signals).length + (mirror ? 1 : 0) + (apk ? 1 : 0);
+    if (score >= 2) Object.assign(reason, promoted ? { promotes: promoted } : {}, signals);
+  }
   if (!Object.keys(reason).length) return null;
   // The sites it promotes, most linked first (for the admin statistics).
   if (redirect) targets.set(redirect, Infinity);
@@ -139,6 +207,18 @@ function describe(reason, lang = 'cs') {
     parts.push(cs ? `${reason.links} odkazů na ${reason.domains} cizích webů a málo textu` : `${reason.links} links to ${reason.domains} other sites and little text`);
   }
   if (reason.redirect) parts.push(cs ? `přesměrování na ${reason.redirect}` : `redirects to ${reason.redirect}`);
+  if (reason.promotes) {
+    parts.push(
+      cs
+        ? `propaguje ${reason.promotes}${reason.own ? ' (web vlastníka)' : ''}`
+        : `promotes ${reason.promotes}${reason.own ? " (the owner's site)" : ''}`,
+    );
+  }
+  if (reason.thin) parts.push(cs ? 'skoro žádný text' : 'almost no text');
+  if (reason.mirror) parts.push(cs ? `kanonická adresa na ${reason.mirror}` : `canonical address on ${reason.mirror}`);
+  if (reason.apk) parts.push(cs ? `stahování aplikace z ${reason.apk}` : `app download from ${reason.apk}`);
+  if (reason.account === 'throwaway') parts.push(cs ? 'e-mail z jednorázové služby' : 'throwaway e-mail address');
+  if (reason.account === 'seo') parts.push(cs ? 'účet SEO' : 'SEO account');
   return parts.join('; ');
 }
 
@@ -161,4 +241,4 @@ function nofollow(html, ownHost) {
   });
 }
 
-module.exports = { scan, describe, nofollow, hostOf };
+module.exports = { RULES_VERSION, scan, describe, nofollow, hostOf, promotesOwn };

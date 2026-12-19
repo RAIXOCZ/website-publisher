@@ -601,12 +601,18 @@ async function assertQuota(dir, { ownerId = null, replacing = null } = {}) {
  */
 async function checkSpam(site) {
   try {
-    const reason = site.spam_ok ? null : await spam.scan(siteDir(site.name));
-    run('UPDATE sites SET spam = ?, spam_checked_at = ? WHERE id = ?', reason ? JSON.stringify(reason) : null, now(), site.id);
+    // The admin's own sites and sites the admin cleared are never flagged.
+    const owner = site.user_id ? accounts.userById(site.user_id) : null;
+    const reason = site.spam_ok || owner?.is_admin
+      ? null
+      : await spam.scan(siteDir(site.name), { siteName: site.name, ownerEmail: owner?.email, ownerName: owner && `${owner.first_name} ${owner.last_name}` });
+    const was = site.spam;
+    run('UPDATE sites SET spam = ?, spam_checked_at = ?, spam_rules = ? WHERE id = ?', reason ? JSON.stringify(reason) : null, now(), spam.RULES_VERSION, site.id);
+    if (reason && was) return; // still flagged: no new history entry
     if (reason) accounts.audit('site.spam_flagged', { userId: site.user_id, siteId: site.id, siteName: site.name, detail: { reason: spam.describe(reason) } });
   } catch (err) {
     console.error('spam check failed:', site.name, err.message);
-    run('UPDATE sites SET spam_checked_at = ? WHERE id = ?', now(), site.id); // not again and again
+    run('UPDATE sites SET spam_checked_at = ?, spam_rules = ? WHERE id = ?', now(), spam.RULES_VERSION, site.id); // not again and again
   }
 }
 
@@ -621,15 +627,13 @@ function clearSpam(site, { ip }) {
   accounts.audit('site.spam_cleared', { userId: site.user_id, siteId: site.id, siteName: site.name, ip });
 }
 
-// Sites published before the check existed are checked once, one at a time,
-// in the background; so are flagged sites from before the reason listed the
-// sites they link to.
+// Sites not checked by the current rules are checked once, one at a time, in the background.
 async function checkUnscanned() {
   for (let last = 0; ;) {
     const batch = all(
       `SELECT * FROM sites WHERE id > ? AND deleted_at IS NULL AND purged_at IS NULL
-       AND (spam_checked_at IS NULL OR (spam IS NOT NULL AND spam NOT LIKE '%"targets"%')) ORDER BY id LIMIT 50`,
-      last,
+       AND (spam_rules IS NULL OR spam_rules < ?) ORDER BY id LIMIT 50`,
+      last, spam.RULES_VERSION,
     );
     if (!batch.length) return;
     for (const site of batch) await checkSpam(site);

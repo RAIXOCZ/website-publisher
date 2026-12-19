@@ -182,6 +182,7 @@ function open() {
   if (!siteColumns.includes('spam_ok')) db.exec('ALTER TABLE sites ADD COLUMN spam_ok INTEGER NOT NULL DEFAULT 0');
   if (!siteColumns.includes('spam_checked_at')) db.exec('ALTER TABLE sites ADD COLUMN spam_checked_at TEXT');
   // How the site was first published: web, API key, MCP… (for the admin statistics).
+  if (!siteColumns.includes('spam_rules')) db.exec('ALTER TABLE sites ADD COLUMN spam_rules INTEGER');
   if (!siteColumns.includes('published_via')) db.exec('ALTER TABLE sites ADD COLUMN published_via TEXT');
   return db;
 }
