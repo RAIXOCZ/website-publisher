@@ -72,7 +72,7 @@ test('the admin account has no account limit and sees the total storage', async 
   await expect(page.locator('#usage-text')).toContainText('bez limitu');
   await expect(page.locator('.usage .meter')).toBeHidden();
   await page.goto('/admin');
-  await expect(page.locator('#stats')).toContainText(/úložiště .* z 20 GB/);
+  await expect(page.locator('#storage-text')).toContainText(/ \/ 20 GB/);
 });
 
 test('a new preview deletes the previous one right away', async ({ page, request, playwright }) => {

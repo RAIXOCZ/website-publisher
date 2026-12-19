@@ -158,7 +158,7 @@ test('the admin removes a reported site: its address says why and the name stays
 
   // The admin can free the address again.
   await page.goto('/admin');
-  await page.locator('#show-deleted-sites').check();
+  await page.locator('#site-view [data-view=deleted]').click();
   const siteRow = page.locator('#site-rows tr').filter({ has: page.locator('.site-name span', { hasText: new RegExp(`^${site}$`) }) });
   await expect(siteRow).toContainText('stránka o smazání');
   await siteRow.locator('.more-btn').click();

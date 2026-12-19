@@ -643,8 +643,8 @@ const VIA_KEYS = { web: 'web', 'web (potvrzení e-mailem)': 'email', 'API klíč
 /**
  * Link spam over the last `days` days, by the day a site was published:
  * totals, sites per day (all and flagged), and what the flagged sites have
- * in common: reasons, how they were published, accounts, IP addresses,
- * words and the sites they link to. Flagged sites deleted since count too.
+ * in common: how they were published, accounts and the sites they link to.
+ * Flagged sites deleted since count too.
  */
 function spamStats(days = 30) {
   const since = new Date(Date.now() - (days - 1) * 86400_000).toISOString().slice(0, 10);
@@ -659,21 +659,16 @@ function spamStats(days = 30) {
     buckets.push({ t: `${day}T00`, views: daily.get(day)?.sites ?? 0, spam: daily.get(day)?.spam ?? 0 });
   }
   const totals = one(
-    `SELECT COUNT(*) AS sites, SUM(s.spam IS NOT NULL) AS spam,
-       SUM(s.spam IS NOT NULL AND s.deleted_at IS NOT NULL) AS deleted, SUM(s.spam_ok) AS cleared
-     FROM sites s WHERE ${range}`, since,
+    `SELECT COUNT(*) AS sites, SUM(s.spam IS NOT NULL) AS spam FROM sites s WHERE ${range}`, since,
   );
   const flagged = all(
-    `SELECT s.id, s.spam, s.published_via, s.user_id, u.email, u.created_ip, u.created_at AS user_created,
-       (SELECT ip FROM audit_log a WHERE a.site_id = s.id AND a.action = 'site.published' ORDER BY a.id LIMIT 1) AS ip
-     FROM sites s LEFT JOIN users u ON u.id = s.user_id WHERE ${range} AND s.spam IS NOT NULL`, since,
+    `SELECT s.spam, s.user_id FROM sites s WHERE ${range} AND s.spam IS NOT NULL`, since,
   );
   const tally = (key) => {
     const counts = new Map();
     for (const row of flagged) for (const value of new Set([].concat(key(row) ?? []))) counts.set(value, (counts.get(value) || 0) + 1);
     return [...counts].sort((a, b) => b[1] - a[1]);
   };
-  const reasons = flagged.map((r) => JSON.parse(r.spam));
   // Channels: every site in the range, flagged or not.
   const channels = all(
     `SELECT s.published_via AS via, COUNT(*) AS sites, SUM(s.spam IS NOT NULL) AS spam FROM sites s WHERE ${range} GROUP BY via ORDER BY spam DESC, sites DESC`, since,
@@ -691,18 +686,11 @@ function spamStats(days = 30) {
   return {
     days,
     now: one('SELECT COUNT(*) AS n FROM sites WHERE spam IS NOT NULL AND deleted_at IS NULL').n,
-    totals: { sites: totals.sites, spam: totals.spam ?? 0, deleted: totals.deleted ?? 0, cleared: totals.cleared ?? 0 },
+    totals: { sites: totals.sites, spam: totals.spam ?? 0 },
     buckets,
-    reasons: {
-      words: reasons.filter((r) => r.words).length,
-      links: reasons.filter((r) => r.links).length,
-      redirect: reasons.filter((r) => r.redirect).length,
-    },
     channels,
     accounts,
-    accountCount: new Set(flagged.map((r) => r.user_id ?? `ip:${r.ip}`)).size,
-    ips: top(tally((r) => r.ip || r.created_ip)),
-    words: top(tally((r) => JSON.parse(r.spam).words)),
+    accountCount: new Set(flagged.filter((r) => r.user_id).map((r) => r.user_id)).size,
     targets: top(tally((r) => JSON.parse(r.spam).targets)),
   };
 }

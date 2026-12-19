@@ -60,11 +60,11 @@ test('a link farm is hidden from search engines, the admin is told and can clear
   // The admin panel marks it and can list only flagged sites.
   await signInAsAdmin(page);
   await page.goto('/admin');
-  await page.locator('#only-spam').check();
+  await page.locator('#site-view [data-view=spam]').click();
   await page.locator('.filter[data-for="sites"]').fill(name);
   const row = page.locator('#site-rows tr').filter({ hasText: name });
   await expect(row.locator('.spam-chip')).toHaveText('možný spam');
-  await expect(row.locator('.spam-why')).toHaveText('Vyhledávače ho nevidí. Proč: 12 odkazů na 12 cizích webů a málo textu');
+  await expect(row.locator('.spam-why')).toHaveText('12 odkazů na 12 cizích webů a málo textu');
   await rowAction(row, 'not-spam');
   await expect(page.locator('.toast')).toContainText(`Web ${name} uvidí vyhledávače.`);
   await expect(row).toHaveCount(0);
@@ -94,7 +94,6 @@ test('the Spam tab shows statistics of flagged sites; an account opens its sites
   expect(today.spam).toBeGreaterThanOrEqual(1);
   expect(today.views).toBeGreaterThanOrEqual(today.spam);
   expect(stats.totals.spam).toBeGreaterThanOrEqual(1);
-  expect(stats.reasons.links).toBeGreaterThanOrEqual(1);
   expect(stats.channels.find((c) => c.via === 'apiKey').spam).toBeGreaterThanOrEqual(1);
   expect(stats.targets.map((r) => r.value)).toContain('partner0.example');
   expect(stats.accounts.length).toBeGreaterThanOrEqual(1);
@@ -115,7 +114,7 @@ test('the Spam tab shows statistics of flagged sites; an account opens its sites
   // The account opens the Sites tab with its flagged sites.
   await panel.locator('#spam-accounts .link-btn').first().click();
   await expect(page.locator('[data-panel=sites]')).toBeVisible();
-  await expect(page.locator('#only-spam')).toBeChecked();
+  await expect(page.locator('#site-view [data-view=spam]')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('#site-rows .spam-chip').first()).toBeVisible();
 });
 

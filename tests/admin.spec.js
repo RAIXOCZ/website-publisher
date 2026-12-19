@@ -109,9 +109,9 @@ test('sites list shows owners and filters by name or e-mail', async ({ page, pla
   await login(page);
   const row = siteRow(page, site);
   await expect(row).toBeVisible();
-  await expect(row.locator('.site-url')).toHaveText(`http://localhost:4317/${site}/`);
-  await expect(row).toContainText('Test User');
+  await expect(row.locator('.site-link')).toHaveAttribute('href', `http://localhost:4317/${site}/`);
   await expect(row).toContainText(email);
+  await expect(row.locator('.owner-email')).toHaveAttribute('title', 'Test User');
 
   await page.locator('.filter[data-for=sites]').fill('no-such-site-here');
   await expect(row).toBeHidden();
@@ -122,7 +122,7 @@ test('sites list shows owners and filters by name or e-mail', async ({ page, pla
 test('site history shows actions with IP addresses and e-mails', async ({ page, playwright }) => {
   const { email, site } = await ownedSite(playwright);
   await login(page);
-  await siteRow(page, site).locator('[data-action=audit]').click();
+  await rowAction(siteRow(page, site), 'audit');
   const dialog = page.locator('#audit-dialog');
   await expect(dialog).toBeVisible();
   await expect(dialog.locator('#audit-title')).toHaveText(`Historie webu ${site}`);
@@ -136,7 +136,7 @@ test('site history shows actions with IP addresses and e-mails', async ({ page, 
 test('the admin browses the files of a site, shown as text and never run', async ({ page, playwright }) => {
   const { site } = await ownedSite(playwright);
   await login(page);
-  await siteRow(page, site).locator('[data-action=files]').click();
+  await rowAction(siteRow(page, site), 'files');
   const dialog = page.locator('#files-dialog');
   await expect(dialog).toBeVisible();
   await expect(dialog.locator('#files-title')).toHaveText(`Soubory webu ${site}`);
@@ -187,11 +187,11 @@ test('rename, edit and delete any site; deleted sites stay listed until purged',
   await expect(siteRow(page, renamed)).toBeHidden();
   expect((await request.get(`/${renamed}/`)).status()).toBe(404);
 
-  await page.locator('#show-deleted-sites').check();
+  await page.locator('#site-view [data-view=deleted]').click();
   const row = siteRow(page, renamed);
   await expect(row).toContainText('smazáno správcem');
   await expect(row.locator('[data-action=delete]')).toHaveCount(0);
-  await row.locator('[data-action=audit]').click();
+  await rowAction(row, 'audit');
   await expect(page.locator('#audit-rows')).toContainText('Web smazán správcem');
   await page.locator('#audit-close').click();
 
@@ -215,7 +215,7 @@ test('users: history with IPs, delete (unlink, keep data) and purge', async ({ p
   await expect(row).toContainText('Test User');
   await expect(row.locator('code')).toHaveText(/127\.0\.0\.1|::1/);
 
-  await row.locator('[data-action=audit]').click();
+  await rowAction(row, 'audit');
   await expect(page.locator('#audit-rows')).toContainText('Účet vytvořen');
   await expect(page.locator('#audit-rows')).toContainText(email);
   await page.locator('#audit-close').click();
@@ -375,7 +375,7 @@ test('the "⋯" menu of a deleted site opens above the rows below it', async ({ 
 
   await page.reload();
   // The search goes last: it reloads the list a moment after typing.
-  await page.locator('#show-deleted-sites').check();
+  await page.locator('#site-view [data-view=deleted]').click();
   await page.locator('.filter[data-for=sites]').fill(prefix);
   const rows = page.locator('#site-rows tr');
   await expect(rows).toHaveCount(3);

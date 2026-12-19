@@ -24,12 +24,12 @@
               <div class="meter"><div id="storage-bar"></div></div>
             </div>
             <nav class="side-nav" role="tablist" aria-orientation="vertical">
-              <button type="button" role="tab" data-tab="sites" aria-selected="true"><span data-i18n="admin.tabSites">Weby</span> <span class="count" id="count-sites">0</span></button>
-              <button type="button" role="tab" data-tab="reports" aria-selected="false"><span data-i18n="admin.tabReports">Nahlášení</span> <span class="count" id="count-reports">0</span></button>
-              <button type="button" role="tab" data-tab="users" aria-selected="false"><span data-i18n="admin.tabUsers">Uživatelé</span> <span class="count" id="count-users">0</span></button>
-              <button type="button" role="tab" data-tab="spam" aria-selected="false"><span data-i18n="admin.tabSpam">Spam</span> <span class="count" id="count-spam">0</span></button>
+              <button type="button" role="tab" data-tab="sites" aria-selected="true"><span data-i18n="admin.tabSites">Weby</span></button>
+              <button type="button" role="tab" data-tab="reports" aria-selected="false"><span data-i18n="admin.tabReports">Nahlášení</span> <span class="count" id="count-reports" hidden>0</span></button>
+              <button type="button" role="tab" data-tab="users" aria-selected="false"><span data-i18n="admin.tabUsers">Uživatelé</span></button>
+              <button type="button" role="tab" data-tab="spam" aria-selected="false"><span data-i18n="admin.tabSpam">Spam</span> <span class="count" id="count-spam" hidden>0</span></button>
               <button type="button" role="tab" data-tab="visits" aria-selected="false"><span data-i18n="stats.title">Návštěvnost</span></button>
-              <button type="button" role="tab" data-tab="whitelist" aria-selected="false"><span data-i18n="admin.tabWhitelist">IP whitelist</span> <span class="count" id="count-whitelist">0</span></button>
+              <button type="button" role="tab" data-tab="whitelist" aria-selected="false"><span data-i18n="admin.tabWhitelist">IP whitelist</span></button>
             </nav>
             <div class="side-foot">
               <button class="side-item danger" type="button" id="logout"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l-5-5 5-5M5 12h11"/></svg><span data-i18n="nav.logout">Odhlásit</span></button>
@@ -41,8 +41,11 @@
         <section class="table-panel glass" data-panel="sites">
           <div class="toolbar">
             <input type="text" class="filter" data-for="sites" aria-label="Hledat" data-i18n-aria="admin.filterLabel" data-i18n-placeholder="admin.filter" placeholder="Hledat…" autocomplete="off">
-            <label class="check"><input type="checkbox" id="show-deleted-sites"> <span data-i18n="admin.showDeleted">Zobrazit smazané</span></label>
-            <label class="check"><input type="checkbox" id="only-spam"> <span data-i18n="admin.onlySpam">Jen možný spam</span><span id="spam-count"></span></label>
+            <div class="segmented" role="group" id="site-view" aria-label="Zobrazit" data-i18n-aria="admin.view">
+              <button type="button" data-view="active" aria-pressed="true" data-i18n="admin.viewActive">Aktivní</button>
+              <button type="button" data-view="spam" aria-pressed="false"><span data-i18n="admin.viewSpam">Možný spam</span><span id="spam-count"></span></button>
+              <button type="button" data-view="deleted" aria-pressed="false" data-i18n="admin.viewDeleted">Smazané</button>
+            </div>
             <span class="toolbar-stats" id="stats"></span>
             <div class="more export-menu">
               <button type="button" class="btn btn-sm more-btn" aria-haspopup="menu" aria-expanded="false" data-i18n="export.button">Exportovat</button>
@@ -118,18 +121,13 @@
               <div class="stat-tile"><span class="stat-label" data-i18n="spam.now">Možný spam teď</span><b class="stat-value" data-stat="now">0</b></div>
               <div class="stat-tile"><span class="stat-label" data-i18n="spam.newSites">Nové weby</span><b class="stat-value" data-stat="sites">0</b></div>
               <div class="stat-tile"><span class="stat-label" data-i18n="spam.newSpam">Z toho možný spam</span><b class="stat-value" data-stat="spam">0</b></div>
-              <div class="stat-tile"><span class="stat-label" data-i18n="spam.deleted">Spam už smazaný</span><b class="stat-value" data-stat="deleted">0</b></div>
-              <div class="stat-tile"><span class="stat-label" data-i18n="spam.cleared">Označeno, že není spam</span><b class="stat-value" data-stat="cleared">0</b></div>
             </div>
             <div class="chart" role="img"><svg></svg><div class="chart-tip" hidden><b></b><span></span></div><p class="chart-empty" hidden></p></div>
             <p class="chart-legend small"><span class="key key-part"></span><span data-i18n="spam.legendSpam">Možný spam</span><span class="key"></span><span data-i18n="spam.legendOther">Ostatní nové weby</span></p>
             <div class="spam-lists">
-              <div><h3 data-i18n="spam.reasons">Proč byly označené</h3><ul class="stat-list" id="spam-reasons"></ul></div>
-              <div><h3 data-i18n="spam.channels">Jak byly zveřejněné</h3><ul class="stat-list" id="spam-channels"></ul></div>
               <div class="wide"><h3 data-i18n="spam.accounts">Účty s nejvíc spamem</h3><ul class="stat-list" id="spam-accounts"></ul></div>
-              <div><h3 data-i18n="spam.ips">IP adresy</h3><ul class="stat-list" id="spam-ips"></ul></div>
               <div><h3 data-i18n="spam.targets">Na které weby odkazují</h3><ul class="stat-list" id="spam-targets"></ul></div>
-              <div><h3 data-i18n="spam.words">Slova</h3><ul class="stat-list" id="spam-words"></ul></div>
+              <div><h3 data-i18n="spam.channels">Jak byly zveřejněné</h3><ul class="stat-list" id="spam-channels"></ul></div>
             </div>
           </div>
         </section>

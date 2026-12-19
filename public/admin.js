@@ -28,8 +28,8 @@ const query = (tab) => $(`.filter[data-for="${tab}"]`).value.trim();
 const pageUrl = (path, tab, cursor) =>
   `${path}?${new URLSearchParams({
     q: query(tab),
-    deleted: $(`#show-deleted-${tab}`).checked ? 'all' : 'active',
-    ...(tab === 'sites' && $('#only-spam').checked ? { spam: '1' } : {}),
+    deleted: tab === 'sites' ? (siteView === 'deleted' ? 'deleted' : 'active') : $(`#show-deleted-${tab}`).checked ? 'all' : 'active',
+    ...(tab === 'sites' && siteView === 'spam' ? { spam: '1' } : {}),
     ...(cursor ? { cursor } : {}),
   })}`;
 
@@ -45,6 +45,14 @@ function statusChip(item) {
 
 /* ---------- sites ---------- */
 
+// Which sites the list shows: active, possible spam (active) or deleted.
+let siteView = 'active';
+function setSiteView(view) {
+  siteView = view;
+  for (const b of $('#site-view').children) b.setAttribute('aria-pressed', String(b.dataset.view === view));
+  siteList.reset();
+}
+
 const siteList = infiniteList({
   list: $('#site-rows'),
   after: $('#site-rows').closest('.table-wrap'),
@@ -53,16 +61,16 @@ const siteList = infiniteList({
   render: siteRow,
   onPage: (page) => {
     data.activeSites = page.active;
-    $('#count-sites').textContent = page.active;
     const { used, limit } = page.storage;
     const share = limit ? Math.min(1, used / limit) : 0;
     $('#storage-text').textContent = `${formatBytes(used)} / ${formatBytes(limit)}`;
     $('#storage-bar').style.width = `${(share * 100).toFixed(1)}%`;
     $('#storage-bar').classList.toggle('full', share >= 0.8);
-    $('#stats').textContent = `${sitesLabel(page.total)}, ${t('usage.total', { used: formatBytes(used), limit: formatBytes(limit) })}`;
-    $('#spam-count').textContent = page.spam ? ` (${page.spam})` : '';
+    $('#stats').textContent = sitesLabel(page.total);
+    $('#spam-count').textContent = page.spam ? ` ${page.spam}` : '';
     $('#count-spam').textContent = page.spam;
-    $('#count-spam').classList.toggle('count-alert', page.spam > 0);
+    $('#count-spam').hidden = !page.spam;
+    $('#count-spam').classList.add('count-alert');
   },
 });
 
@@ -70,18 +78,16 @@ function siteRow(site) {
   const tr = document.createElement('tr');
   tr.dataset.id = site.id;
   if (site.deletedAt) tr.classList.add('dim');
-  tr.innerHTML = '<td><div class="site-name"><span></span> </div><a class="site-url" target="_blank" rel="noopener"></a><p class="site-size muted small"><span></span>, <span></span></p></td><td></td><td class="actions"></td>';
+  tr.innerHTML = '<td><div class="site-name"><a class="site-link" target="_blank" rel="noopener"><span></span></a> </div><p class="site-size muted small"><span></span>, <span></span></p></td><td></td><td class="actions"></td>';
+  // The name opens the site (a deleted one has no address).
   $('.site-name span', tr).textContent = site.name;
   $('.site-name', tr).insertAdjacentHTML('beforeend', statusChip(site));
-  if (site.deletedAt) $('.site-url', tr).remove();
-  else {
-    $('.site-url', tr).textContent = site.url;
-    $('.site-url', tr).href = site.url;
-  }
+  if (site.deletedAt) $('.site-link', tr).removeAttribute('href');
+  else $('.site-link', tr).href = site.url;
   if (site.owner) {
-    cell(tr, 1).innerHTML = '<div class="owner"><b></b><span class="muted small"></span></div>';
-    $('b', cell(tr, 1)).textContent = `${site.owner.firstName} ${site.owner.lastName}`.trim();
+    cell(tr, 1).innerHTML = '<span class="owner-email"></span>';
     $('span', cell(tr, 1)).textContent = site.owner.email;
+    $('span', cell(tr, 1)).title = `${site.owner.firstName} ${site.owner.lastName}`.trim();
   } else {
     cell(tr, 1).innerHTML = `<span class="chip">${t('admin.passwordSite')}</span>`;
   }
@@ -97,24 +103,22 @@ function siteRow(site) {
   if (site.spam) {
     $('.site-name', tr).insertAdjacentHTML('beforeend', `<span class="chip chip-danger spam-chip">${t('admin.spamChip')}</span>`);
     $('.site-size', tr).insertAdjacentHTML('afterend', '<p class="spam-why small"></p>');
-    $('.spam-why', tr).textContent = t('admin.spamWhy', { why: site.spamText });
+    $('.spam-why', tr).textContent = site.spamText;
+    $('.spam-why', tr).title = t('admin.spamHidden');
   }
   if (site.deletedAt) {
-    const more = site.takenDown ? [[t('admin.liftTakedown'), 'lift'], '-'] : [];
+    const more = [[t('admin.files'), 'files'], [t('admin.history'), 'audit'], '-'];
+    if (site.takenDown) more.push([t('admin.liftTakedown'), 'lift'], '-');
     more.push([t('admin.purge'), 'purge', 'btn-danger']);
-    actions = [button(t('preview.button'), 'preview', 'btn-accent'), button(t('admin.files'), 'files'), button(t('admin.history'), 'audit'), moreMenu(more)];
+    actions = [button(t('preview.button'), 'preview', 'btn-accent'), moreMenu(more)];
   }
   else {
-    const more = [[t('row.rename'), 'rename']];
-    if (site.spam) more.unshift([t('admin.notSpam'), 'not-spam']);
+    const more = [[t('admin.files'), 'files'], [t('admin.history'), 'audit'], '-'];
+    if (site.spam) more.push([t('admin.notSpam'), 'not-spam']);
+    more.push([t('row.rename'), 'rename']);
     if (!site.owner) more.push([t('row.newPw'), 'password']);
     more.push('-', [t('row.delete'), 'delete', 'btn-danger']);
-    actions = [
-      `<a class="btn btn-sm btn-accent" href="/?edit=${encodeURIComponent(site.name)}">${t('row.edit')}</a>`,
-      button(t('admin.files'), 'files'),
-      button(t('admin.history'), 'audit'),
-      moreMenu(more),
-    ];
+    actions = [`<a class="btn btn-sm btn-accent" href="/?edit=${encodeURIComponent(site.name)}">${t('row.edit')}</a>`, moreMenu(more)];
   }
   cell(tr, 2).innerHTML = `<div class="actions-wrap">${actions.join('')}</div>`;
   return tr;
@@ -198,6 +202,7 @@ const reportList = infiniteList({
   onPage: (page) => {
     $('#count-reports').textContent = page.open;
     $('#count-reports').classList.toggle('count-alert', page.open > 0);
+    $('#count-reports').hidden = !page.open;
   },
 });
 
@@ -295,7 +300,6 @@ const userList = infiniteList({
   load: (cursor) => api(pageUrl('/admin/users', 'users', cursor)),
   render: userRow,
   onPage: (page) => {
-    $('#count-users').textContent = page.active;
   },
 });
 
@@ -310,17 +314,16 @@ function userRow(user) {
   $('td:nth-child(2) span', tr).textContent = formatDateTime(user.createdAt);
   $('td:nth-child(2) code', tr).textContent = user.createdIp || '';
   cell(tr, 2).textContent = user.deletedSites ? `${user.sites} (+${user.deletedSites} ${t('admin.deletedShort')})` : String(user.sites);
-  const actions = [button(t('admin.sites'), 'sites'), button(t('admin.history'), 'audit')];
+  const actions = [button(t('admin.sites'), 'sites')];
+  const more = [[t('admin.history'), 'audit']];
   if (user.isAdmin) {
     $('.owner-name', tr).insertAdjacentHTML('beforeend', `<span class="chip">${t('admin.adminChip')}</span>`);
   } else {
     if (user.blockedAt) $('.owner-name', tr).insertAdjacentHTML('beforeend', `<span class="chip chip-danger">${t('admin.blockedChip')}</span>`);
-    if (user.deletedAt) actions.push(moreMenu([[t('admin.purge'), 'purge', 'btn-danger']]));
-    else {
-      const block = user.blockedAt ? [t('admin.unblock'), 'unblock'] : [t('admin.block'), 'block'];
-      actions.push(moreMenu([block, '-', [t('row.delete'), 'delete', 'btn-danger']]));
-    }
+    if (user.deletedAt) more.push('-', [t('admin.purge'), 'purge', 'btn-danger']);
+    else more.push(user.blockedAt ? [t('admin.unblock'), 'unblock'] : [t('admin.block'), 'block'], '-', [t('row.delete'), 'delete', 'btn-danger']);
   }
+  actions.push(moreMenu(more));
   cell(tr, 3).innerHTML = `<div class="actions-wrap">${actions.join('')}</div>`;
   return tr;
 }
@@ -336,8 +339,7 @@ $('#user-rows').addEventListener('click', async (e) => {
     }
     if (el.dataset.action === 'sites') {
       $('.filter[data-for="sites"]').value = user.email;
-      $('#show-deleted-sites').checked = Boolean(user.deletedAt);
-      siteList.reset();
+      setSiteView(user.deletedAt ? 'deleted' : 'active');
       return showTab('sites');
     }
     if (el.dataset.action === 'block' || el.dataset.action === 'unblock') {
@@ -512,7 +514,6 @@ function renderWhitelist() {
     }),
   );
   $('#whitelist-empty').hidden = data.whitelist.length > 0;
-  $('#count-whitelist').textContent = data.whitelist.length;
 }
 
 $('#whitelist-form').addEventListener('submit', async (e) => {
@@ -602,15 +603,8 @@ async function loadSpam() {
   $('[data-stat=now]', root).textContent = d.now.toLocaleString(LANG);
   $('[data-stat=sites]', root).textContent = d.totals.sites.toLocaleString(LANG);
   $('[data-stat=spam]', root).textContent = `${d.totals.spam.toLocaleString(LANG)} (${percent(d.totals.spam, d.totals.sites)})`;
-  $('[data-stat=deleted]', root).textContent = d.totals.deleted.toLocaleString(LANG);
-  $('[data-stat=cleared]', root).textContent = d.totals.cleared.toLocaleString(LANG);
   drawSpamChart();
 
-  statRows($('#spam-reasons'), [
-    { label: t('spam.reasonWords'), count: d.reasons.words },
-    { label: t('spam.reasonLinks'), count: d.reasons.links },
-    { label: t('spam.reasonRedirect'), count: d.reasons.redirect },
-  ].filter((r) => r.count));
   statRows($('#spam-channels'), d.channels.map((c) => ({
     label: t(`spam.via.${c.via}`) === `spam.via.${c.via}` ? c.via : t(`spam.via.${c.via}`),
     note: t('spam.ofSites', { spam: c.spam, sites: c.sites, share: percent(c.spam, c.sites) }),
@@ -631,16 +625,12 @@ async function loadSpam() {
   })), {
     onClick: (row) => {
       $('.filter[data-for="sites"]').value = row.email;
-      $('#only-spam').checked = true;
-      $('#show-deleted-sites').checked = true;
-      siteList.reset();
+      setSiteView('spam');
       showTab('sites');
     },
   });
   if (d.accountCount > d.accounts.length) $('#spam-accounts').insertAdjacentHTML('beforeend', `<li class="muted small">${t('spam.moreAccounts', { n: d.accountCount })}</li>`);
-  statRows($('#spam-ips'), d.ips.map((r) => ({ label: r.value, count: r.count })));
   statRows($('#spam-targets'), d.targets.map((r) => ({ label: r.value, count: r.count })));
-  statRows($('#spam-words'), d.words.map((r) => ({ label: r.value, count: r.count })));
 }
 
 function drawSpamChart() {
@@ -684,8 +674,7 @@ function showTab(tab) {
 for (const el of document.querySelectorAll('[role=tab]')) el.addEventListener('click', () => showTab(el.dataset.tab));
 const lists = { sites: siteList, users: userList };
 for (const el of document.querySelectorAll('.filter')) el.addEventListener('input', debounce(() => lists[el.dataset.for].reset()));
-$('#show-deleted-sites').addEventListener('change', () => siteList.reset());
-$('#only-spam').addEventListener('change', () => siteList.reset());
+for (const b of $('#site-view').children) b.addEventListener('click', () => setSiteView(b.dataset.view));
 $('#show-deleted-users').addEventListener('change', () => userList.reset());
 $('#show-closed-reports').addEventListener('change', () => reportList.reset());
 // The link in the e-mail about a new report opens its tab.

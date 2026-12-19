@@ -629,7 +629,6 @@ td.actions .btn { margin: 3px 0 3px 4px; }
 .site-size { margin: 4px 0 0; }
 .actions-wrap .btn { margin: 0; }
 .site-name { font-weight: 650; }
-td .site-url { font: 12px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
 #rows td:first-child { min-width: 220px; }
 
 /* ---------- docs ---------- */
@@ -1131,3 +1130,13 @@ textarea:focus { border-color: var(--teal-2); box-shadow: 0 0 0 4px var(--ring);
 .stat-list .num { font-weight: 600; font-variant-numeric: tabular-nums; }
 .link-btn { padding: 0; border: 0; background: none; font: 600 14px var(--body); color: var(--teal); text-align: left; cursor: pointer; overflow-wrap: anywhere; }
 .link-btn:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+/* Admin site rows: the name opens the site; the owner is just the e-mail. */
+.site-link { color: inherit; }
+.site-link:not([href]) { cursor: default; }
+.site-link[href]:hover { color: var(--teal); }
+.owner-email { display: block; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; color: var(--muted); }
+#site-view button span + span { margin-left: 4px; }
+#spam-count { margin-left: 2px; color: var(--danger); }
+[data-panel=sites] .toolbar .filter { flex: 1 1 160px; min-width: 0; }
+@media (max-width: 640px) { .owner-email { max-width: none; white-space: normal; overflow-wrap: anywhere; } }
