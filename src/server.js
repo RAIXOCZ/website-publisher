@@ -345,6 +345,7 @@ api.post('/auth/register', json, async (req, res) => {
   const firstName = accounts.cleanName(req.body?.firstName);
   const lastName = accounts.cleanName(req.body?.lastName);
   if (!firstName || !lastName) return fail(req, res, 400, 'nameRequired');
+  if (!accounts.activeUserByEmail(email) && spam.isThrowaway(email)) return fail(req, res, 400, 'emailThrowaway');
   if (!(await turnstile.verify(req, ipOf(req)))) return fail(req, res, 403, 'captchaFailed');
   if (!emailAllowed(`ip:${ipOf(req)}`, `to:${email}`)) return fail(req, res, 429, 'tooManyEmails');
   const user = accounts.activeUserByEmail(email);
@@ -604,6 +605,7 @@ api.post('/sites', async (req, res) => {
     const firstName = accounts.cleanName(f.firstName);
     const lastName = accounts.cleanName(f.lastName);
     if (!existing && (!firstName || !lastName)) throw new sites.UserError('nameRequired');
+    if (!existing && spam.isThrowaway(email)) throw new sites.UserError('emailThrowaway');
     if (!(await turnstile.verify(req, ip))) throw new sites.UserError('captchaFailed', 403);
     if (!emailAllowed(`ip:${ip}`, `to:${email}`)) throw new sites.UserError('tooManyEmails', 429);
     const pendingId = await sites.savePending(dir, { ownerId: existing?.id });
@@ -946,6 +948,7 @@ api.post('/oauth/requests/:id/email', json, async (req, res) => {
   const firstName = accounts.cleanName(req.body?.firstName);
   const lastName = accounts.cleanName(req.body?.lastName);
   if (!user && (!firstName || !lastName)) return res.status(400).json({ error: t(langOf(req), 'oauth.needName'), needName: true });
+  if (!user && spam.isThrowaway(email)) return fail(req, res, 400, 'emailThrowaway');
   if (!(await turnstile.verify(req, ipOf(req)))) return fail(req, res, 403, 'captchaFailed');
   if (!emailAllowed(`ip:${ipOf(req)}`, `to:${email}`)) return fail(req, res, 429, 'tooManyEmails');
   const client = oauth.clientById(request.client_id);

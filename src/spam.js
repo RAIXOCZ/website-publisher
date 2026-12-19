@@ -45,6 +45,12 @@ const THROWAWAY_MAIL = [
 // Raised when the rules change: every site is then checked again once.
 const RULES_VERSION = 2;
 
+// Whether an address is at a throwaway or automated mail service (no new accounts from these).
+function isThrowaway(email) {
+  const domain = emailDomain(email);
+  return Boolean(domain) && THROWAWAY_MAIL.some((d) => domain === d || domain.endsWith(`.${d}`));
+}
+
 const LIMITS = { files: 300, fileBytes: 2 * 1024 * 1024, totalBytes: 10 * 1024 * 1024 };
 // A page counts as "mostly links" with this many links to other (not common)
 // hosts and fewer words of its own per link.
@@ -185,7 +191,7 @@ async function scan(dir, owner = {}) {
     if (mirror) signals.mirror = mirror;
     if (apk) signals.apk = apk;
     const domain = emailDomain(owner.ownerEmail);
-    if (THROWAWAY_MAIL.some((d) => domain === d || domain.endsWith(`.${d}`))) signals.account = 'throwaway';
+    if (isThrowaway(owner.ownerEmail)) signals.account = 'throwaway';
     else if (/\bseo\b/i.test(`${owner.ownerName || ''} ${String(owner.ownerEmail || '').split('@')[0].replace(/[._+-]/g, ' ')}`)) signals.account = 'seo';
     const score = (promoted ? 1 : 0) + Object.keys(signals).length + (mirror ? 1 : 0) + (apk ? 1 : 0);
     if (score >= 2) Object.assign(reason, promoted ? { promotes: promoted } : {}, signals);
@@ -241,4 +247,4 @@ function nofollow(html, ownHost) {
   });
 }
 
-module.exports = { RULES_VERSION, scan, describe, nofollow, hostOf, promotesOwn };
+module.exports = { RULES_VERSION, isThrowaway, scan, describe, nofollow, hostOf, promotesOwn };

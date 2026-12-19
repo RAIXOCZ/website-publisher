@@ -196,3 +196,24 @@ test('pages written to promote one outside site are flagged; a single ordinary l
   expect((await publishViaApi(request, fine, article('<a href="https://ourschool.example/">our school</a>'))).status).toBe(200);
   expect(await robots(fine)).toBeUndefined();
 });
+
+test('no new accounts from throwaway e-mail services', async ({ request }) => {
+  const HEADERS = { ...require('./helpers').HEADERS, 'Accept-Language': 'cs' };
+  const email = `bot${Date.now()}+freepages@mail.grokbot.com`;
+  const message = 'Adresy z jednorázových e-mailových služeb nepřijímáme. Použijte svůj běžný e-mail.';
+
+  const register = await request.post('/api/auth/register', { headers: HEADERS, data: { email, firstName: 'A', lastName: 'B' } });
+  expect(register.status()).toBe(400);
+  expect((await register.json()).error).toBe(message);
+
+  const publish = await request.post('/api/sites', {
+    headers: HEADERS,
+    multipart: { name: unique('bot'), email: 'x@sharklasers.com', firstName: 'A', lastName: 'B', f: { name: 'index.html', mimeType: 'text/html', buffer: Buffer.from('<h1>x</h1>') } },
+  });
+  expect(publish.status()).toBe(400);
+  expect((await publish.json()).error).toBe(message);
+
+  // An ordinary address still works.
+  const ok = await request.post('/api/auth/register', { headers: HEADERS, data: { email: `ok${Date.now()}@example.com`, firstName: 'A', lastName: 'B' } });
+  expect(ok.status()).toBe(200);
+});
