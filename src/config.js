@@ -58,6 +58,12 @@ module.exports = {
   ADMIN_LAST_NAME: process.env.ADMIN_LAST_NAME || 'Balcar',
   // E-mail the admin about every new site.
   ADMIN_NOTIFY: bool(process.env.ADMIN_NOTIFY, true),
+  // With an Anthropic API key, Claude reviews every new or changed site for
+  // spam (see review.js). The admin decides; Claude only advises.
+  ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY || '',
+  REVIEW_MODEL: process.env.REVIEW_MODEL || 'claude-opus-5-5',
+  // A changed site is reviewed again this many minutes after its last change.
+  REVIEW_UPDATE_DELAY_MIN: int(process.env.REVIEW_UPDATE_DELAY_MIN, 10),
 
   // E-mail: Resend (https://resend.com) when RESEND_API_KEY is set, otherwise
   // messages are only written to the log (and, with MAIL_DEV_OUTBOX, exposed

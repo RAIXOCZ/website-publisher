@@ -11,7 +11,7 @@ const { open } = require('./db');
 const sites = require('./sites');
 const spam = require('./spam');
 
-const COLUMNS = ['name', 'url', 'owner_email', 'owner_name', 'files', 'bytes', 'created_at', 'updated_at', 'published_via', 'possible_spam'];
+const COLUMNS = ['name', 'url', 'owner_email', 'owner_name', 'files', 'bytes', 'created_at', 'updated_at', 'published_via', 'possible_spam', 'claude_verdict', 'claude_reason', 'hidden_from_search'];
 
 const cell = (value) => {
   const text = value == null ? '' : String(value);
@@ -23,7 +23,7 @@ function* liveSites({ onlySpam = false } = {}) {
   yield* open()
     .prepare(
       `SELECT s.*, u.email AS owner_email, u.first_name, u.last_name FROM sites s LEFT JOIN users u ON u.id = s.user_id
-       WHERE s.deleted_at IS NULL ${onlySpam ? 'AND s.spam IS NOT NULL' : ''} ORDER BY s.id`,
+       WHERE s.deleted_at IS NULL ${onlySpam ? `AND ${sites.TO_REVIEW}` : ''} ORDER BY s.id`,
     )
     .iterate();
 }
@@ -34,6 +34,7 @@ function* csvLines(options) {
     yield `${[
       s.name, sites.siteUrl(s.name), s.owner_email, s.owner_email ? `${s.first_name} ${s.last_name}`.trim() : '',
       s.files, s.bytes, s.created_at, s.updated_at, s.published_via, s.spam ? spam.describe(JSON.parse(s.spam), 'en') : '',
+      s.ai_verdict, s.ai_reason, s.hidden_at ? 'yes' : '',
     ].map(cell).join(',')}\r\n`;
   }
 }

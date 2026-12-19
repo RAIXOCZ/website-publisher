@@ -198,11 +198,13 @@ const TEMPLATES = {
 const MEASURES = {
   cs: {
     siteDeleted: 'web {name} byl smazán a už není veřejně dostupný.',
+    siteHidden: 'web {name} jsme skryli před vyhledávači. Dál je dostupný na své adrese, ale vyhledávače ho nebudou zobrazovat.',
     accountBlocked: 'vašemu účtu bylo zakázáno přidávání a úpravy webů (mazat je můžete dál).',
     accountDeleted: 'váš účet byl zrušen a jeho weby už nejsou veřejně dostupné.',
   },
   en: {
     siteDeleted: 'the site {name} was deleted and is no longer publicly accessible.',
+    siteHidden: 'we hid the site {name} from search engines. It is still available at its address, but search engines will not show it.',
     accountBlocked: 'your account can no longer add or edit sites (you can still delete them).',
     accountDeleted: 'your account was closed and its sites are no longer publicly accessible.',
   },

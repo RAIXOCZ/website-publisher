@@ -13,6 +13,7 @@ const { one, all, run, now, inMinutes, inDays, encodeCursor, decodeCursor, likeC
 const accounts = require('./accounts');
 const mail = require('./mail');
 const spam = require('./spam');
+const review = require('./review');
 
 const NAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const RESERVED = new Set([
@@ -616,15 +617,96 @@ async function checkSpam(site) {
   }
 }
 
-// Whether a live site is flagged as link spam (served with noindex).
-const isSpam = (name) => Boolean(one('SELECT spam FROM sites WHERE name = ? AND deleted_at IS NULL', name)?.spam);
+// Whether the admin hid a live site from search engines (served with noindex).
+const isHidden = (name) => Boolean(one('SELECT hidden_at FROM sites WHERE name = ? AND deleted_at IS NULL', name)?.hidden_at);
 
-const countSpam = () => one('SELECT COUNT(*) AS n FROM sites WHERE spam IS NOT NULL AND deleted_at IS NULL').n;
+// Sites that may be spam: Claude says so or is unsure, or (without Claude's
+// verdict) the rules in spam.js flagged them, and the admin has not decided
+// yet. Also sites the admin hid. Used with the table alias "s".
+const SUSPECT = `(s.hidden_at IS NOT NULL OR (s.spam_ok = 0 AND (s.ai_verdict IN ('spam', 'unsure') OR (s.ai_verdict IS NULL AND s.spam IS NOT NULL))))`;
+// Waiting for the admin's decision.
+const TO_REVIEW = `(s.deleted_at IS NULL AND s.hidden_at IS NULL AND s.spam_ok = 0 AND (s.ai_verdict IN ('spam', 'unsure') OR (s.ai_verdict IS NULL AND s.spam IS NOT NULL)))`;
 
-// The admin says a flagged site is fine: shown normally and never flagged again.
+const countReview = () => one(`SELECT COUNT(*) AS n FROM sites s WHERE ${TO_REVIEW}`).n;
+
+// The admin says a site is fine: off the review list, shown to search
+// engines and never flagged again.
 function clearSpam(site, { ip }) {
-  run('UPDATE sites SET spam = NULL, spam_ok = 1 WHERE id = ?', site.id);
+  run('UPDATE sites SET spam = NULL, spam_ok = 1, hidden_at = NULL WHERE id = ?', site.id);
   accounts.audit('site.spam_cleared', { userId: site.user_id, siteId: site.id, siteName: site.name, ip });
+}
+
+// The admin hides a site from search engines (it stays online), or shows it again.
+function setHidden(site, hidden, { ip }) {
+  run('UPDATE sites SET hidden_at = ? WHERE id = ?', hidden ? now() : null, site.id);
+  accounts.audit(hidden ? 'site.hidden' : 'site.unhidden', { userId: site.user_id, siteId: site.id, siteName: site.name, ip });
+}
+
+/* Claude's review (review.js): new sites right away, changed sites a while
+   after the last change, failed reviews again later. Sites wait in the
+   database (ai_due), so a restart loses nothing. */
+const reviewing = new Set();
+const REVIEW_TRIES = 5;
+
+function queueReview(site, minutes = 0) {
+  if (!review.enabled()) return;
+  run('UPDATE sites SET ai_due = ? WHERE id = ?', new Date(Date.now() + minutes * 60_000).toISOString(), site.id);
+}
+
+// Reviews one site now and stores Claude's verdict. Returns the updated site.
+async function reviewSite(site) {
+  if (!review.enabled() || reviewing.has(site.id)) return siteById(site.id);
+  reviewing.add(site.id);
+  try {
+    const owner = site.user_id ? accounts.userById(site.user_id) : null;
+    const fresh = siteById(site.id);
+    if (!fresh || fresh.deleted_at || owner?.is_admin) {
+      run('UPDATE sites SET ai_due = NULL WHERE id = ?', site.id);
+      return fresh;
+    }
+    try {
+      const result = await review.review(siteDir(fresh.name), {
+        url: siteUrl(fresh.name),
+        owner: owner ? `${owner.first_name} ${owner.last_name} <${owner.email}>` : '',
+        via: fresh.published_via,
+        rules: fresh.spam ? spam.describe(JSON.parse(fresh.spam), 'en') : '',
+      });
+      run(
+        'UPDATE sites SET ai_verdict = ?, ai_reason = ?, ai_promoted = ?, ai_checked_at = ?, ai_tries = 0, ai_due = NULL WHERE id = ?',
+        result.verdict, result.reason, result.promoted || null, now(), site.id,
+      );
+      if (result.verdict !== 'legit' && fresh.ai_verdict !== result.verdict) {
+        accounts.audit('site.ai_flagged', { userId: fresh.user_id, siteId: fresh.id, siteName: fresh.name, detail: { verdict: result.verdict, reason: result.reason } });
+      }
+    } catch (err) {
+      const tries = (fresh.ai_tries || 0) + 1;
+      console.error('review failed:', fresh.name, err.message);
+      run(
+        'UPDATE sites SET ai_tries = ?, ai_due = ? WHERE id = ?',
+        tries, tries < REVIEW_TRIES ? new Date(Date.now() + 5 * 2 ** tries * 60_000).toISOString() : null, site.id,
+      );
+    }
+    return siteById(site.id);
+  } finally {
+    reviewing.delete(site.id);
+  }
+}
+
+// Reviews the sites that are due, one at a time.
+let reviewLoop = null;
+function reviewDue() {
+  if (!review.enabled() || reviewLoop) return reviewLoop;
+  reviewLoop = (async () => {
+    for (;;) {
+      const site = one("SELECT * FROM sites WHERE ai_due IS NOT NULL AND ai_due <= ? AND deleted_at IS NULL ORDER BY ai_due LIMIT 1", now());
+      if (!site) return;
+      if (reviewing.has(site.id)) return; // being reviewed right now; next round
+      await reviewSite(site);
+    }
+  })()
+    .catch((err) => console.error('review failed:', err))
+    .finally(() => (reviewLoop = null));
+  return reviewLoop;
 }
 
 // Sites not checked by the current rules are checked once, one at a time, in the background.
@@ -653,8 +735,9 @@ const VIA_KEYS = { web: 'web', 'web (potvrzení e-mailem)': 'email', 'API klíč
 function spamStats(days = 30) {
   const since = new Date(Date.now() - (days - 1) * 86400_000).toISOString().slice(0, 10);
   const range = "s.created_at >= ? AND s.purged_at IS NULL";
+  const isSuspect = `(${SUSPECT})`;
   const daily = new Map(all(
-    `SELECT substr(s.created_at, 1, 10) AS day, COUNT(*) AS sites, SUM(s.spam IS NOT NULL) AS spam
+    `SELECT substr(s.created_at, 1, 10) AS day, COUNT(*) AS sites, SUM(${isSuspect}) AS spam
      FROM sites s WHERE ${range} GROUP BY day`, since,
   ).map((r) => [r.day, r]));
   const buckets = [];
@@ -663,10 +746,10 @@ function spamStats(days = 30) {
     buckets.push({ t: `${day}T00`, views: daily.get(day)?.sites ?? 0, spam: daily.get(day)?.spam ?? 0 });
   }
   const totals = one(
-    `SELECT COUNT(*) AS sites, SUM(s.spam IS NOT NULL) AS spam FROM sites s WHERE ${range}`, since,
+    `SELECT COUNT(*) AS sites, SUM(${isSuspect}) AS spam FROM sites s WHERE ${range}`, since,
   );
   const flagged = all(
-    `SELECT s.spam, s.user_id FROM sites s WHERE ${range} AND s.spam IS NOT NULL`, since,
+    `SELECT s.spam, s.ai_promoted, s.user_id FROM sites s WHERE ${range} AND ${isSuspect}`, since,
   );
   const tally = (key) => {
     const counts = new Map();
@@ -675,12 +758,12 @@ function spamStats(days = 30) {
   };
   // Channels: every site in the range, flagged or not.
   const channels = all(
-    `SELECT s.published_via AS via, COUNT(*) AS sites, SUM(s.spam IS NOT NULL) AS spam FROM sites s WHERE ${range} GROUP BY via ORDER BY spam DESC, sites DESC`, since,
+    `SELECT s.published_via AS via, COUNT(*) AS sites, SUM(${isSuspect}) AS spam FROM sites s WHERE ${range} GROUP BY via ORDER BY spam DESC, sites DESC`, since,
   ).map((r) => ({ via: r.via == null ? 'unknown' : VIA_KEYS[r.via] || r.via, sites: r.sites, spam: r.spam }));
   const accounts = all(
     `SELECT u.id, u.email, u.first_name, u.last_name, u.created_at, u.created_ip, u.blocked_at, u.deleted_at,
        COUNT(*) AS spam, (SELECT COUNT(*) FROM sites x WHERE x.user_id = u.id AND x.purged_at IS NULL) AS sites
-     FROM sites s JOIN users u ON u.id = s.user_id WHERE ${range} AND s.spam IS NOT NULL
+     FROM sites s JOIN users u ON u.id = s.user_id WHERE ${range} AND ${isSuspect}
      GROUP BY u.id ORDER BY spam DESC, u.id DESC LIMIT 10`, since,
   ).map((u) => ({
     id: u.id, email: u.email, name: `${u.first_name} ${u.last_name}`.trim(), createdAt: u.created_at, createdIp: u.created_ip,
@@ -689,14 +772,28 @@ function spamStats(days = 30) {
   const top = (pairs, n = 10) => pairs.slice(0, n).map(([value, count]) => ({ value, count }));
   return {
     days,
-    now: one('SELECT COUNT(*) AS n FROM sites WHERE spam IS NOT NULL AND deleted_at IS NULL').n,
+    now: countReview(),
     totals: { sites: totals.sites, spam: totals.spam ?? 0 },
     buckets,
     channels,
     accounts,
     accountCount: new Set(flagged.filter((r) => r.user_id).map((r) => r.user_id)).size,
-    targets: top(tally((r) => JSON.parse(r.spam).targets)),
+    targets: top(tally((r) => [r.ai_promoted, ...(r.spam ? JSON.parse(r.spam).targets || [] : [])].filter(Boolean))),
   };
+}
+
+// What the rules and Claude say about a site, for the admin's e-mail.
+function reviewNote(site, lang) {
+  const cs = lang !== 'en';
+  const lines = [];
+  if (site.spam) lines.push(`${cs ? 'Pravidla: možný spam' : 'Rules: possible spam'} (${spam.describe(JSON.parse(site.spam), lang)})`);
+  if (site.ai_verdict) {
+    const verdict = { spam: cs ? 'spam' : 'spam', unsure: cs ? 'nejistý' : 'unsure', legit: cs ? 'v pořádku' : 'fine' }[site.ai_verdict];
+    lines.push(`Claude: ${verdict}. ${site.ai_reason || ''}`.trim());
+  }
+  const queued = site.hidden_at == null && !site.spam_ok && (['spam', 'unsure'].includes(site.ai_verdict) || (!site.ai_verdict && site.spam));
+  if (queued) lines.push(cs ? 'Čeká na kontrolu v administraci.' : 'Waiting for review in the admin panel.');
+  return lines.length ? `\n${lines.join('\n')}` : '';
 }
 
 // Tells the admin by e-mail about every new site (not about their own).
@@ -718,8 +815,8 @@ function notifyAdmin(site, via) {
         files: site.files,
         size: mb >= 1 ? `${mb.toFixed(1)} MB` : `${Math.max(1, Math.round(site.bytes / 1024))} kB`,
         via: via || '–',
-        spamCs: site.spam ? `\nMožný spam, vyhledávače ho nevidí: ${spam.describe(JSON.parse(site.spam), 'cs')}` : '',
-        spamEn: site.spam ? `\nPossible spam, hidden from search engines: ${spam.describe(JSON.parse(site.spam), 'en')}` : '',
+        spamCs: reviewNote(site, 'cs'),
+        spamEn: reviewNote(site, 'en'),
         admin: `${config.PUBLIC_URL}/admin`,
       },
     })
@@ -754,7 +851,13 @@ async function createSite({ requested, dir, userId = null, withPassword = false,
     const result = { ...publicSite(site), replaced: false, hasIndex: fs.existsSync(path.join(siteDir(name), 'index.html')) };
     if (password) result.password = password;
     if (name !== requested) result.requestedName = requested;
-    notifyAdmin(siteById(site.id), via);
+    // With Claude, the admin's e-mail waits for its verdict (in the background).
+    if (review.enabled() && !accounts.userById(userId)?.is_admin) {
+      queueReview(site, 0);
+      reviewSite(site).finally(() => notifyAdmin(siteById(site.id), via));
+    } else {
+      notifyAdmin(siteById(site.id), via);
+    }
     return result;
   } finally {
     busy.delete(name);
@@ -779,6 +882,8 @@ async function replaceSite(site, dir, { userId = null, ip, by = 'owner' }) {
       detail: { files, bytes, email: accounts.userById(userId)?.email },
     });
     await checkSpam(site);
+    // Reviewed again a while after the last change (not after every save).
+    if (!site.spam_ok) queueReview(site, config.REVIEW_UPDATE_DELAY_MIN);
     return { ...publicSite(siteById(site.id)), replaced: true, hasIndex: fs.existsSync(path.join(target, 'index.html')) };
   } finally {
     busy.delete(site.name);
@@ -904,6 +1009,10 @@ const adminSite = (row) => ({
   owner: row.user_id ? { id: row.user_id, email: row.owner_email, firstName: row.owner_first, lastName: row.owner_last } : null,
   takenDown: Boolean(row.deleted_at && takedownFor(row.name)?.site_id === row.id),
   spam: row.spam ? JSON.parse(row.spam) : null,
+  spamOk: Boolean(row.spam_ok),
+  hidden: Boolean(row.hidden_at),
+  ai: row.ai_verdict ? { verdict: row.ai_verdict, reason: row.ai_reason, promoted: row.ai_promoted, checkedAt: row.ai_checked_at } : null,
+  toReview: !row.deleted_at && !row.hidden_at && !row.spam_ok && (['spam', 'unsure'].includes(row.ai_verdict) || (!row.ai_verdict && Boolean(row.spam))),
 });
 
 /**
@@ -912,7 +1021,7 @@ const adminSite = (row) => ({
  * for the admin, the owner's e-mail and name); `deleted` is 'active'
  * (default), 'deleted' or 'all'. Returns { items, next, total }.
  */
-function listPage({ ownerId = null, q = '', deleted = 'active', cursor = null, limit = 50, admin = false, onlySpam = false } = {}) {
+function listPage({ ownerId = null, q = '', deleted = 'active', cursor = null, limit = 50, admin = false, only = '' } = {}) {
   const where = ['s.purged_at IS NULL'];
   const args = [];
   if (ownerId) {
@@ -921,7 +1030,8 @@ function listPage({ ownerId = null, q = '', deleted = 'active', cursor = null, l
   }
   if (deleted === 'active') where.push('s.deleted_at IS NULL');
   else if (deleted === 'deleted') where.push('s.deleted_at IS NOT NULL');
-  if (onlySpam) where.push('s.spam IS NOT NULL');
+  if (only === 'review') where.push(TO_REVIEW);
+  else if (only === 'hidden') where.push('s.hidden_at IS NOT NULL');
   const term = String(q || '').trim().toLowerCase();
   if (term) {
     const like = likeContains(term);
@@ -997,12 +1107,21 @@ async function init() {
   accounts.ensureAdmin();
   await migrateLegacy();
   checkUnscanned().catch((err) => console.error('spam check failed:', err));
+  if (review.enabled()) {
+    reviewDue();
+    setInterval(reviewDue, 60_000).unref();
+  }
 }
 
 module.exports = {
-  isSpam,
+  isHidden,
+  setHidden,
+  reviewSite,
+  reviewDue,
+  queueReview,
+  TO_REVIEW,
   spamStats,
-  countSpam,
+  countReview,
   clearSpam,
   checkSpam,
   whoami,

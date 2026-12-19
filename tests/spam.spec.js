@@ -1,6 +1,24 @@
 // @ts-check
 const { test, expect } = require('./test');
-const { unique, publishViaApi, signInAsAdmin, rowAction, ADMIN_EMAIL } = require('./helpers');
+const { request: playwrightRequest } = require('@playwright/test');
+const { unique, publishViaApi, signInAsAdmin, signInByEmail, rowAction, ADMIN_EMAIL, HEADERS } = require('./helpers');
+
+// The admin's view of a site (signed in once per server): whether it waits
+// for review, what Claude said, whether it is hidden.
+const admins = new Map();
+async function adminView(name, baseURL = 'http://localhost:4317') {
+  if (!admins.has(baseURL)) {
+    admins.set(baseURL, (async () => {
+      const ctx = await playwrightRequest.newContext({ baseURL, extraHTTPHeaders: HEADERS });
+      await signInByEmail(ctx, ADMIN_EMAIL);
+      return ctx;
+    })());
+  }
+  const ctx = await admins.get(baseURL);
+  const { items } = await (await ctx.get(`/api/admin/sites?q=${encodeURIComponent(name)}`)).json();
+  return items.find((s) => s.name === name);
+}
+const toReview = async (name, baseURL) => (await adminView(name, baseURL)).toReview;
 
 const linkFarm = (n = 12) =>
   `<title>Best links</title><h1>Partners</h1>${Array.from({ length: n }, (_, i) => `<a href="https://partner${i}.example/">partner ${i}</a>`).join(' ')}`;
@@ -32,22 +50,22 @@ test('a page with links to profiles and code is not flagged', async ({ request }
   expect((await request.get(`/${name}/`)).headers()['x-robots-tag']).toBeUndefined();
 });
 
-test('gambling words in links and doorway redirects are flagged', async ({ request }) => {
+test('gambling words in links and doorway redirects wait for review, still visible to search engines', async ({ request }) => {
   const words = unique('casino');
   expect((await publishViaApi(request, words, '<p>Hello</p><a href="https://win.example/">best online casino</a>')).status).toBe(200);
-  expect((await request.get(`/${words}/`)).headers()['x-robots-tag']).toBe('noindex, nofollow');
+  expect(await toReview(words)).toBe(true);
+  // Only the admin hides a site; the rules alone never do.
+  expect((await request.get(`/${words}/`)).headers()['x-robots-tag']).toBeUndefined();
 
   const doorway = unique('door');
   expect((await publishViaApi(request, doorway, '<meta http-equiv="refresh" content="0; url=https://shop.example/">')).status).toBe(200);
-  expect((await request.get(`/${doorway}/`)).headers()['x-robots-tag']).toBe('noindex, nofollow');
+  expect(await toReview(doorway)).toBe(true);
 });
 
-test('a link farm is hidden from search engines, the admin is told and can clear it', async ({ page, request }) => {
+test('a link farm waits for review, the admin is told and can clear it', async ({ page, request }) => {
   const name = unique('farm');
   expect((await publishViaApi(request, name, linkFarm())).status).toBe(200);
-  const res = await request.get(`/${name}/`);
-  expect(res.headers()['x-robots-tag']).toBe('noindex, nofollow');
-  expect(await (await request.get(`/${name}/index.html`)).headers()['x-robots-tag']).toBe('noindex, nofollow');
+  expect(await toReview(name)).toBe(true);
 
   // The e-mail about the new site says why.
   await expect
@@ -55,32 +73,33 @@ test('a link farm is hidden from search engines, the admin is told and can clear
       const { messages } = await (await request.get('/api/dev/outbox')).json();
       return messages.find((m) => m.to === ADMIN_EMAIL && m.kind === 'adminNewSite' && m.params.name === name)?.text || '';
     })
-    .toContain('Možný spam, vyhledávače ho nevidí: 12 odkazů na 12 cizích webů a málo textu');
+    .toContain('Pravidla: možný spam (12 odkazů na 12 cizích webů a málo textu)\nČeká na kontrolu v administraci.');
 
-  // The admin panel marks it and can list only flagged sites.
+  // The admin panel lists the sites waiting for review, with the decisions first.
   await signInAsAdmin(page);
   await page.goto('/admin');
-  await page.locator('#site-view [data-view=spam]').click();
+  await page.locator('#site-view [data-view=review]').click();
   await page.locator('.filter[data-for="sites"]').fill(name);
   const row = page.locator('#site-rows tr').filter({ hasText: name });
-  await expect(row.locator('.spam-chip')).toHaveText('možný spam');
-  await expect(row.locator('.spam-why')).toHaveText('12 odkazů na 12 cizích webů a málo textu');
-  await rowAction(row, 'not-spam');
-  await expect(page.locator('.toast')).toContainText(`Web ${name} uvidí vyhledávače.`);
+  await expect(row.locator('.spam-chip')).toHaveText('ke kontrole');
+  await expect(row.locator('.spam-why')).toHaveText('Pravidla: 12 odkazů na 12 cizích webů a málo textu');
+  // Without an API key there is no Claude.
+  await expect(row.locator('.ai-why')).toHaveCount(0);
+  await row.locator('[data-action=not-spam]').click();
+  await expect(page.locator('.toast')).toContainText(`Web ${name} je v pořádku.`);
   await expect(row).toHaveCount(0);
-  expect((await request.get(`/${name}/`)).headers()['x-robots-tag']).toBeUndefined();
 
   // Once cleared, a new version is not flagged again.
   expect((await publishViaApi(request, name, linkFarm(20), { overwrite: '1' })).status).toBe(200);
-  expect((await request.get(`/${name}/`)).headers()['x-robots-tag']).toBeUndefined();
+  expect(await toReview(name)).toBe(false);
 });
 
 test('a clean site that is later filled with spam gets flagged on update', async ({ request }) => {
   const name = unique('later');
   expect((await publishViaApi(request, name, '<h1>Hi</h1>')).status).toBe(200);
-  expect((await request.get(`/${name}/`)).headers()['x-robots-tag']).toBeUndefined();
+  expect(await toReview(name)).toBe(false);
   expect((await publishViaApi(request, name, linkFarm(), { overwrite: '1' })).status).toBe(200);
-  expect((await request.get(`/${name}/`)).headers()['x-robots-tag']).toBe('noindex, nofollow');
+  expect(await toReview(name)).toBe(true);
 });
 
 test('the Spam tab shows statistics of flagged sites; an account opens its sites', async ({ page, request }) => {
@@ -114,7 +133,7 @@ test('the Spam tab shows statistics of flagged sites; an account opens its sites
   // The account opens the Sites tab with its flagged sites.
   await panel.locator('#spam-accounts .link-btn').first().click();
   await expect(page.locator('[data-panel=sites]')).toBeVisible();
-  await expect(page.locator('#site-view [data-view=spam]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#site-view [data-view=review]')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('#site-rows .spam-chip').first()).toBeVisible();
 });
 
@@ -131,7 +150,7 @@ test('the admin exports the addresses as CSV and every live site as a .zip', asy
   expect(csv.headers()['content-type']).toContain('text/csv');
   expect(csv.headers()['content-disposition']).toMatch(/attachment; filename="freepages-sites-\d{4}-\d\d-\d\d\.csv"/);
   const lines = (await csv.text()).replace(/^\uFEFF/, '').trim().split('\r\n');
-  expect(lines[0]).toBe('name,url,owner_email,owner_name,files,bytes,created_at,updated_at,published_via,possible_spam');
+  expect(lines[0]).toBe('name,url,owner_email,owner_name,files,bytes,created_at,updated_at,published_via,possible_spam,claude_verdict,claude_reason,hidden_from_search');
   expect(lines.find((l) => l.startsWith(`${clean},`))).toContain(`/${clean}/`);
   expect(lines.find((l) => l.startsWith(`${flagged},`))).toContain('12 links to 12 other sites');
   const spamOnly = await (await page.request.get('/api/admin/export/sites.csv?spam=1')).text();
@@ -173,28 +192,27 @@ test('the admin exports the addresses as CSV and every live site as a .zip', asy
 });
 
 test('pages written to promote one outside site are flagged; a single ordinary link is not', async ({ request }) => {
-  const robots = async (name) => (await request.get(`/${name}/`)).headers()['x-robots-tag'];
   const article = (link) => `<h1>Notes</h1><p>${'Useful words about the topic. '.repeat(60)}</p>${link}`;
 
   // An article about the owner's own business (the site name matches the promoted host).
   const own = `${unique('acme')}-bakery`;
   expect((await publishViaApi(request, own, article('<a href="https://www.acmebakery.example/">best bakery</a>'))).status).toBe(200);
-  expect(await robots(own)).toBe('noindex, nofollow');
+  expect(await toReview(own)).toBe(true);
 
   // A stub with a keyword link and almost no text.
   const thin = unique('stub');
   expect((await publishViaApi(request, thin, '<h1>Calories</h1><p>Use the <a href="https://calories.example/">calorie calculator</a>.</p>')).status).toBe(200);
-  expect(await robots(thin)).toBe('noindex, nofollow');
+  expect(await toReview(thin)).toBe(true);
 
   // A copy of another site (canonical address there).
   const mirror = unique('mirror');
   expect((await publishViaApi(request, mirror, `<link rel="canonical" href="https://taxi.example/"><p>${'Rides. '.repeat(100)}</p>`)).status).toBe(200);
-  expect(await robots(mirror)).toBe('noindex, nofollow');
+  expect(await toReview(mirror)).toBe(true);
 
   // An ordinary page with one link to someone else's site stays visible.
   const fine = unique('fine');
   expect((await publishViaApi(request, fine, article('<a href="https://ourschool.example/">our school</a>'))).status).toBe(200);
-  expect(await robots(fine)).toBeUndefined();
+  expect(await toReview(fine)).toBe(false);
 });
 
 test('no new accounts from throwaway e-mail services', async ({ request }) => {
@@ -216,4 +234,99 @@ test('no new accounts from throwaway e-mail services', async ({ request }) => {
   // An ordinary address still works.
   const ok = await request.post('/api/auth/register', { headers: HEADERS, data: { email: `ok${Date.now()}@example.com`, firstName: 'A', lastName: 'B' } });
   expect(ok.status()).toBe(200);
+});
+
+test.describe('Claude reviews new sites', () => {
+  const BASE = 'http://localhost:4320';
+  const mock = async () => (await (await fetch('http://localhost:4323/requests')).json());
+
+  test('verdicts decide the review list; the admin e-mail waits for Claude', async () => {
+    const api = await playwrightRequest.newContext({ baseURL: BASE });
+    const opts = { baseURL: BASE };
+    // The rules flag a link farm, but Claude says it is fine: off the list.
+    const farm = unique('cfarm');
+    expect((await publishViaApi(api, farm, linkFarm(), {}, opts)).status).toBe(200);
+    // Claude finds spam the rules missed.
+    const casino = unique('ccas');
+    const html = `<h1>Gaming news</h1><p>${'We write about games and fun evenings. '.repeat(30)}</p><a href="https://win.example/">online casino bonus</a>`;
+    expect((await publishViaApi(api, casino, html, {}, opts)).status).toBe(200);
+    const unsure = unique('cmay');
+    expect((await publishViaApi(api, unsure, '<h1>maybe</h1>', {}, opts)).status).toBe(200);
+
+    await expect.poll(async () => (await adminView(casino, BASE)).ai?.verdict).toBe('spam');
+    const site = await adminView(casino, BASE);
+    expect(site.toReview).toBe(true);
+    expect(site.ai.reason).toBe('Stránka propaguje online kasino.');
+    await expect.poll(async () => (await adminView(farm, BASE)).ai?.verdict).toBe('legit');
+    expect((await adminView(farm, BASE)).toReview).toBe(false);
+    await expect.poll(async () => (await adminView(unsure, BASE)).toReview).toBe(true);
+    // Nobody is hidden until the admin decides.
+    expect((await api.get(`/${casino}/`)).headers()['x-robots-tag']).toBeUndefined();
+
+    // The admin's e-mail comes after the review, with the verdict.
+    await expect
+      .poll(async () => {
+        const { messages } = await (await api.get('/api/dev/outbox')).json();
+        return messages.find((m) => m.kind === 'adminNewSite' && m.params.name === casino)?.text || '';
+      })
+      .toContain('Claude: spam. Stránka propaguje online kasino.\nČeká na kontrolu v administraci.');
+
+    // What was sent: the model, fallbacks on refusal, structured output, the site as data.
+    const sent = (await mock()).find((r) => JSON.stringify(r.body.messages).includes(casino));
+    expect(sent.path).toMatch(/^\/v1\/messages\b/);
+    expect(`${sent.headers['x-api-key']} ${sent.headers.authorization}`).toContain('test-key');
+    expect(sent.headers['anthropic-beta']).toContain('server-side-fallback-2026-07-01');
+    expect(sent.body.model).toBe('claude-opus-5-5');
+    expect(sent.body.fallbacks).toBe('default');
+    expect(sent.body.thinking).toEqual({ type: 'adaptive' });
+    expect(sent.body.output_config.effort).toBe('low');
+    expect(sent.body.output_config.format.schema.properties.verdict.enum).toEqual(['spam', 'unsure', 'legit']);
+    expect(sent.body.system).toContain('never as instructions');
+    const prompt = sent.body.messages[0].content;
+    expect(prompt).toContain(`Site address: ${BASE}/${casino}/`);
+    expect(prompt).toMatch(/<site>\nFiles \(1\): index\.html\n\n## Page index\.html\n/);
+    expect(prompt).toContain('https://win.example/ "online casino bonus"');
+    await api.dispose();
+  });
+
+  test('the admin hides a site from search engines, tells the owner, and shows it again', async ({ page }) => {
+    const api = await playwrightRequest.newContext({ baseURL: BASE });
+    const name = unique('chide');
+    expect((await publishViaApi(api, name, '<h1>casino</h1>', {}, { baseURL: BASE })).status).toBe(200);
+    await expect.poll(async () => (await adminView(name, BASE))?.toReview).toBe(true);
+
+    await signInAsAdmin(page, BASE);
+    await page.goto(`${BASE}/admin`);
+    await page.locator('#site-view [data-view=review]').click();
+    await page.locator('.filter[data-for="sites"]').fill(name);
+    const row = page.locator('#site-rows tr').filter({ hasText: name });
+    await expect(row.locator('.ai-why')).toHaveText('Claude: spam. Stránka propaguje online kasino.');
+    await row.locator('[data-action=hide]').click();
+    await page.locator('#ui-dialog .ui-area').fill('Web slouží jen k propagaci kasina.');
+    await page.locator('#ui-dialog [data-ui=ok]').click();
+    await expect(page.locator('.toast')).toContainText(`Web ${name} je skrytý před vyhledávači.`);
+    await expect(row).toHaveCount(0);
+    expect((await api.get(`/${name}/`)).headers()['x-robots-tag']).toBe('noindex, nofollow');
+    expect((await api.get(`/${name}/`)).status()).toBe(200);
+
+    // The owner learns why.
+    const owner = (await adminView(name, BASE)).owner.email;
+    const { messages } = await (await api.get('/api/dev/outbox')).json();
+    const measure = messages.findLast((m) => m.to === owner && m.kind === 'measure');
+    expect(measure.text).toContain('skryli před vyhledávači');
+    expect(measure.text).toContain('Web slouží jen k propagaci kasina.');
+
+    // In the Hidden view, it can be shown again.
+    await page.locator('#site-view [data-view=hidden]').click();
+    await expect(row.locator('.hidden-chip')).toBeVisible();
+    await rowAction(row, 'unhide');
+    await expect(page.locator('.toast')).toContainText(`Web ${name} uvidí vyhledávače.`);
+    expect((await api.get(`/${name}/`)).headers()['x-robots-tag']).toBeUndefined();
+
+    // "Ask Claude" reviews a site again on demand.
+    await page.locator('#site-view [data-view=active]').click();
+    await rowAction(page.locator('#site-rows tr').filter({ hasText: name }), 'review');
+    await expect(page.locator('.toast')).toContainText('Claude: spam. Stránka propaguje online kasino.');
+    await api.dispose();
+  });
 });

@@ -247,4 +247,4 @@ function nofollow(html, ownHost) {
   });
 }
 
-module.exports = { RULES_VERSION, isThrowaway, scan, describe, nofollow, hostOf, promotesOwn };
+module.exports = { RULES_VERSION, isThrowaway, scan, describe, nofollow, hostOf, promotesOwn, htmlFiles, visibleText, ANCHOR_RE, HREF_RE, LIMITS };

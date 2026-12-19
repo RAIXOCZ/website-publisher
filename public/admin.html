@@ -43,7 +43,8 @@
             <input type="text" class="filter" data-for="sites" aria-label="Hledat" data-i18n-aria="admin.filterLabel" data-i18n-placeholder="admin.filter" placeholder="Hledat…" autocomplete="off">
             <div class="segmented" role="group" id="site-view" aria-label="Zobrazit" data-i18n-aria="admin.view">
               <button type="button" data-view="active" aria-pressed="true" data-i18n="admin.viewActive">Aktivní</button>
-              <button type="button" data-view="spam" aria-pressed="false"><span data-i18n="admin.viewSpam">Možný spam</span><span id="spam-count"></span></button>
+              <button type="button" data-view="review" aria-pressed="false"><span data-i18n="admin.viewReview">Ke kontrole</span><span id="review-count"></span></button>
+              <button type="button" data-view="hidden" aria-pressed="false" data-i18n="admin.viewHidden">Skryté</button>
               <button type="button" data-view="deleted" aria-pressed="false" data-i18n="admin.viewDeleted">Smazané</button>
             </div>
             <span class="toolbar-stats" id="stats"></span>
@@ -53,7 +54,7 @@
                 <button type="button" role="menuitem" data-export="sites.csv" data-i18n="export.csv">Adresy všech webů (CSV)</button>
                 <button type="button" role="menuitem" data-export="sites.zip" data-i18n="export.zip">Všechny weby se soubory (.zip)</button>
                 <hr>
-                <button type="button" role="menuitem" data-export="sites.csv?spam=1" data-i18n="export.spamCsv">Adresy možného spamu (CSV)</button>
+                <button type="button" role="menuitem" data-export="sites.csv?spam=1" data-i18n="export.spamCsv">Adresy webů ke kontrole (CSV)</button>
               </div>
             </div>
           </div>
@@ -118,7 +119,7 @@
               <div class="segmented" role="group" id="spam-days"></div>
             </div>
             <div class="stats-tiles">
-              <div class="stat-tile"><span class="stat-label" data-i18n="spam.now">Možný spam teď</span><b class="stat-value" data-stat="now">0</b></div>
+              <div class="stat-tile"><span class="stat-label" data-i18n="spam.now">Ke kontrole teď</span><b class="stat-value" data-stat="now">0</b></div>
               <div class="stat-tile"><span class="stat-label" data-i18n="spam.newSites">Nové weby</span><b class="stat-value" data-stat="sites">0</b></div>
               <div class="stat-tile"><span class="stat-label" data-i18n="spam.newSpam">Z toho možný spam</span><b class="stat-value" data-stat="spam">0</b></div>
             </div>

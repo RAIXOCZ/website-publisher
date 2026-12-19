@@ -29,7 +29,7 @@ const pageUrl = (path, tab, cursor) =>
   `${path}?${new URLSearchParams({
     q: query(tab),
     deleted: tab === 'sites' ? (siteView === 'deleted' ? 'deleted' : 'active') : $(`#show-deleted-${tab}`).checked ? 'all' : 'active',
-    ...(tab === 'sites' && siteView === 'spam' ? { spam: '1' } : {}),
+    ...(tab === 'sites' && ['review', 'hidden'].includes(siteView) ? { only: siteView } : {}),
     ...(cursor ? { cursor } : {}),
   })}`;
 
@@ -45,7 +45,7 @@ function statusChip(item) {
 
 /* ---------- sites ---------- */
 
-// Which sites the list shows: active, possible spam (active) or deleted.
+// Which sites the list shows: active, waiting for review, hidden or deleted.
 let siteView = 'active';
 function setSiteView(view) {
   siteView = view;
@@ -67,12 +67,16 @@ const siteList = infiniteList({
     $('#storage-bar').style.width = `${(share * 100).toFixed(1)}%`;
     $('#storage-bar').classList.toggle('full', share >= 0.8);
     $('#stats').textContent = sitesLabel(page.total);
-    $('#spam-count').textContent = page.spam ? ` ${page.spam}` : '';
-    $('#count-spam').textContent = page.spam;
-    $('#count-spam').hidden = !page.spam;
+    claudeOn = page.claude;
+    $('#review-count').textContent = page.review ? ` ${page.review}` : '';
+    $('#count-spam').textContent = page.review;
+    $('#count-spam').hidden = !page.review;
     $('#count-spam').classList.add('count-alert');
   },
 });
+
+// Whether Claude reviews sites (ANTHROPIC_API_KEY is set on the server).
+let claudeOn = false;
 
 function siteRow(site) {
   const tr = document.createElement('tr');
@@ -100,11 +104,17 @@ function siteRow(site) {
   // "Delete permanently" is offered only once a site is deleted.
   let actions;
   if (site.takenDown) $('.site-name', tr).insertAdjacentHTML('beforeend', `<span class="chip">${t('admin.takenDownChip')}</span>`);
-  if (site.spam) {
-    $('.site-name', tr).insertAdjacentHTML('beforeend', `<span class="chip chip-danger spam-chip">${t('admin.spamChip')}</span>`);
-    $('.site-size', tr).insertAdjacentHTML('afterend', '<p class="spam-why small"></p>');
-    $('.spam-why', tr).textContent = site.spamText;
-    $('.spam-why', tr).title = t('admin.spamHidden');
+  if (site.toReview) $('.site-name', tr).insertAdjacentHTML('beforeend', `<span class="chip chip-danger spam-chip">${t('admin.reviewChip')}</span>`);
+  if (site.hidden) $('.site-name', tr).insertAdjacentHTML('beforeend', `<span class="chip hidden-chip" title="${t('admin.hiddenTip')}">${t('admin.hiddenChip')}</span>`);
+  // What Claude and the rules say, for sites that are or were suspicious.
+  const notes = [];
+  if (site.ai && (site.ai.verdict !== 'legit' || site.spam || site.hidden)) notes.push([`Claude: ${t(`admin.verdict.${site.ai.verdict}`)}. ${site.ai.reason || ''}`.trim(), 'ai-why']);
+  if (site.spam) notes.push([`${t('admin.rules')}: ${site.spamText}`, 'spam-why']);
+  for (const [text, cls] of notes.reverse()) {
+    const p = document.createElement('p');
+    p.className = `${cls} small`;
+    p.textContent = text;
+    $('.site-size', tr).after(p);
   }
   if (site.deletedAt) {
     const more = [[t('admin.files'), 'files'], [t('admin.history'), 'audit'], '-'];
@@ -114,11 +124,15 @@ function siteRow(site) {
   }
   else {
     const more = [[t('admin.files'), 'files'], [t('admin.history'), 'audit'], '-'];
-    if (site.spam) more.push([t('admin.notSpam'), 'not-spam']);
+    if (claudeOn) more.push([t('admin.askClaude'), 'review']);
+    if (!site.toReview) more.push(site.hidden ? [t('admin.unhide'), 'unhide'] : [t('admin.hide'), 'hide']);
     more.push([t('row.rename'), 'rename']);
     if (!site.owner) more.push([t('row.newPw'), 'password']);
     more.push('-', [t('row.delete'), 'delete', 'btn-danger']);
-    actions = [`<a class="btn btn-sm btn-accent" href="/?edit=${encodeURIComponent(site.name)}">${t('row.edit')}</a>`, moreMenu(more)];
+    // A site waiting for review: the two decisions come first.
+    actions = site.toReview
+      ? [button(t('admin.notSpam'), 'not-spam', 'btn-accent'), button(t('admin.hide'), 'hide'), moreMenu(more)]
+      : [`<a class="btn btn-sm btn-accent" href="/?edit=${encodeURIComponent(site.name)}">${t('row.edit')}</a>`, moreMenu(more)];
   }
   cell(tr, 2).innerHTML = `<div class="actions-wrap">${actions.join('')}</div>`;
   return tr;
@@ -165,6 +179,18 @@ $('#site-rows').addEventListener('click', async (e) => {
     } else if (el.dataset.action === 'not-spam') {
       await api(`/admin/sites/${site.id}/not-spam`, { method: 'POST' });
       toast(t('admin.notSpamDone', { name }));
+    } else if (el.dataset.action === 'hide') {
+      const reason = await askReason(t('admin.hideConfirm', { name }), Boolean(site.owner), { title: t('admin.hideTitle', { name }), ok: t('admin.hide') });
+      if (reason === null) return;
+      await api(`/admin/sites/${site.id}/hide`, { method: 'POST', json: { reason } });
+      toast(t('admin.hidden', { name }));
+    } else if (el.dataset.action === 'unhide') {
+      await api(`/admin/sites/${site.id}/unhide`, { method: 'POST' });
+      toast(t('admin.unhidden', { name }));
+    } else if (el.dataset.action === 'review') {
+      toast(t('admin.reviewing', { name }));
+      const result = await api(`/admin/sites/${site.id}/review`, { method: 'POST' });
+      toast(`Claude: ${t(`admin.verdict.${result.verdict}`)}. ${result.reason}`);
     } else if (el.dataset.action === 'lift') {
       if (!(await uiConfirm(t('admin.liftConfirm', { name }), { title: t('admin.liftTakedown'), ok: t('admin.liftTakedown') }))) return;
       await api(`/admin/sites/${site.id}/lift-takedown`, { method: 'POST' });
@@ -625,7 +651,7 @@ async function loadSpam() {
   })), {
     onClick: (row) => {
       $('.filter[data-for="sites"]').value = row.email;
-      setSiteView('spam');
+      setSiteView('review');
       showTab('sites');
     },
   });

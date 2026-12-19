@@ -22,6 +22,7 @@ const compression = require('compression');
 const stats = require('./stats');
 const reports = require('./reports');
 const spam = require('./spam');
+const review = require('./review');
 const exporter = require('./export');
 const { langOf, t } = require('./i18n');
 
@@ -693,13 +694,15 @@ const adminUser = (req, res) => {
 // Lists for the admin, a page at a time: ?q= searches, ?deleted=active|deleted|all.
 const deletedFilter = (req) => (['active', 'deleted', 'all'].includes(req.query.deleted) ? req.query.deleted : 'active');
 admin.get('/sites', (req, res) => {
-  const page = sites.listPage({ admin: true, deleted: deletedFilter(req), onlySpam: req.query.spam === '1', ...listQuery(req) });
+  const only = ['review', 'hidden'].includes(req.query.only) ? req.query.only : '';
+  const page = sites.listPage({ admin: true, deleted: deletedFilter(req), only, ...listQuery(req) });
   for (const item of page.items) if (item.spam) item.spamText = spam.describe(item.spam, langOf(req));
   res.json({
     ...page,
     active: sites.countSites(),
     storage: { used: sites.storageUsed(), limit: config.TOTAL_MAX_GB * 1024 ** 3 },
-    spam: sites.countSpam(),
+    review: sites.countReview(),
+    claude: review.enabled(),
   });
 });
 admin.get('/sites/:id/audit', (req, res) => {
@@ -782,12 +785,37 @@ admin.get('/spam', (req, res) => {
   const days = [7, 30, 90].includes(Number(req.query.days)) ? Number(req.query.days) : 30;
   res.json(sites.spamStats(days));
 });
-// A site flagged as link spam is fine: search engines may see it again.
+// A site on the review list is fine: off the list, shown to search engines.
 admin.post('/sites/:id/not-spam', (req, res) => {
   const site = adminSite(req, res);
   if (!site) return;
   sites.clearSpam(site, { ip: ipOf(req) });
   res.json({ ok: true });
+});
+// Hides a site from search engines (it stays online), with the reasons for its owner.
+admin.post('/sites/:id/hide', async (req, res) => {
+  const site = adminSite(req, res);
+  if (!site) return;
+  if (!site.hidden_at && !site.deleted_at) {
+    sites.setHidden(site, true, { ip: ipOf(req) });
+    await notifyMeasure(req, site.user_id && accounts.userById(site.user_id), 'siteHidden', { name: site.name });
+  }
+  res.json({ ok: true });
+});
+admin.post('/sites/:id/unhide', (req, res) => {
+  const site = adminSite(req, res);
+  if (!site) return;
+  sites.setHidden(site, false, { ip: ipOf(req) });
+  res.json({ ok: true });
+});
+// Asks Claude about one site now (it takes a few seconds).
+admin.post('/sites/:id/review', async (req, res) => {
+  const site = adminSite(req, res);
+  if (!site) return;
+  if (!review.enabled()) return fail(req, res, 400, 'reviewOff');
+  const after = await sites.reviewSite(site);
+  if (!after?.ai_checked_at || after.ai_checked_at === site.ai_checked_at) return fail(req, res, 502, 'reviewFailed');
+  res.json({ verdict: after.ai_verdict, reason: after.ai_reason });
 });
 admin.post('/sites/:id/reset-password', (req, res) => {
   const site = adminSite(req, res);

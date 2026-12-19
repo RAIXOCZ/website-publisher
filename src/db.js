@@ -184,6 +184,13 @@ function open() {
   // How the site was first published: web, API key, MCP… (for the admin statistics).
   if (!siteColumns.includes('spam_rules')) db.exec('ALTER TABLE sites ADD COLUMN spam_rules INTEGER');
   if (!siteColumns.includes('published_via')) db.exec('ALTER TABLE sites ADD COLUMN published_via TEXT');
+  // Claude's review (see review.js): verdict, its reason, the site it promotes,
+  // when it ran, failed tries, and when it is due next.
+  for (const [col, type] of [['ai_verdict', 'TEXT'], ['ai_reason', 'TEXT'], ['ai_promoted', 'TEXT'], ['ai_checked_at', 'TEXT'], ['ai_tries', 'INTEGER NOT NULL DEFAULT 0'], ['ai_due', 'TEXT']]) {
+    if (!siteColumns.includes(col)) db.exec(`ALTER TABLE sites ADD COLUMN ${col} ${type}`);
+  }
+  // The admin hid the site from search engines (served with noindex).
+  if (!siteColumns.includes('hidden_at')) db.exec('ALTER TABLE sites ADD COLUMN hidden_at TEXT');
   return db;
 }
 

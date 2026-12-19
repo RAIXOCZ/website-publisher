@@ -228,9 +228,9 @@ async function serveSite(req, res, name, subPath, basePath, previewRoot = null) 
   const takedown = !previewRoot && sites.takedownFor(name);
   if (takedown) return takenDown(res, name, takedown);
   const root = previewRoot || sites.siteDir(name);
-  // Previews are temporary, and sites that look like link spam wait for the
-  // admin: keep both out of search engines.
-  if (previewRoot || sites.isSpam(name)) res.set('X-Robots-Tag', 'noindex, nofollow');
+  // Previews are temporary, and the admin hid some sites (spam): keep both
+  // out of search engines.
+  if (previewRoot || sites.isHidden(name)) res.set('X-Robots-Tag', 'noindex, nofollow');
   if (!(await statOrNull(root))) {
     return noSuchSite(`<p>${t(lang, 'noSuchSiteText', { name: escapeHtml(name) })}</p>`);
   }
