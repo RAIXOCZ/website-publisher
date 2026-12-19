@@ -832,3 +832,17 @@ function localPages(options) {
     return { items: matches.slice(start, start + 100), next: start + 100 < matches.length ? String(start + 100) : null };
   };
 }
+
+// Links with data-dialog open that <dialog> (without JavaScript they go to
+// their address); [data-close] and a click beside the dialog close it.
+document.addEventListener('click', (e) => {
+  const link = e.target.closest('a[data-dialog]');
+  const dialog = link && document.getElementById(link.dataset.dialog);
+  if (dialog?.showModal) {
+    e.preventDefault();
+    dialog.showModal();
+    return;
+  }
+  if (e.target.closest('dialog [data-close]')) e.target.closest('dialog').close();
+  else if (e.target.matches('dialog.terms-dialog')) e.target.close();
+});

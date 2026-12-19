@@ -1153,5 +1153,9 @@ textarea:focus { border-color: var(--teal-2); box-shadow: 0 0 0 4px var(--ring);
 
 /* Terms: a note about another version under the date */
 .terms-note { margin: 10px 0 0; padding: 2px 0 2px 14px; border-left: 3px solid var(--teal-2); }
-.terms-note a { margin-right: 12px; font-weight: 600; }
+.terms-note .note-action { margin-left: 6px; font-weight: 600; }
+.terms-dialog { width: min(560px, calc(100vw - 32px)); }
+.terms-dialog h2 { margin: 0 0 12px; font-size: 22px; }
+.terms-dialog ul { margin: 0 0 20px; padding-left: 20px; line-height: 1.6; }
+.terms-dialog li + li { margin-top: 8px; }
 .terms-version { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }

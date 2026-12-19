@@ -112,6 +112,15 @@ test('the terms page shows the version in force, announces the next one and keep
   await expect(page).toHaveURL('/podminky/2099-01-01');
   await expect(cs.locator('.lead')).toHaveText('Platné od 1. 1. 2099');
   await expect(cs.locator('.terms-note')).toContainText('Tato verze bude platit od 1. ledna 2099.');
+  // "Co se mění" opens the changes in a dialog.
+  await cs.locator('.terms-note a', { hasText: 'Co se mění' }).click();
+  const dialog = page.locator('#terms-changes-cs');
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('h2')).toHaveText('Co se mění od 1. ledna 2099');
+  await expect(dialog.locator('li')).toHaveText(['Změna 2099-01-01.', 'Druhá změna.']);
+  await dialog.locator('[data-close]').click();
+  await expect(dialog).toBeHidden();
+  await expect(page).toHaveURL('/podminky/2099-01-01');
 
   await page.goto('/podminky/2020-01-01');
   await expect(cs.locator('.terms-note')).toContainText('Toto je starší verze podmínek. Platila od 1. ledna 2020 do 31. prosince 2020.');
