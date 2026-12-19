@@ -315,6 +315,8 @@ test.describe('Claude reviews new sites', () => {
     const measure = messages.findLast((m) => m.to === owner && m.kind === 'measure');
     expect(measure.text).toContain('skryli před vyhledávači');
     expect(measure.text).toContain('Web slouží jen k propagaci kasina.');
+    // The statement of reasons says that automated checks pointed the site out.
+    expect(measure.text).toContain('Na web upozornila automatická kontrola (pravidla a model umělé inteligence), o opatření ale rozhodl člověk.');
 
     // In the Hidden view, it can be shown again.
     await page.locator('#site-view [data-view=hidden]').click();

@@ -24,6 +24,7 @@ const reports = require('./reports');
 const spam = require('./spam');
 const review = require('./review');
 const announce = require('./announce');
+const terms = require('./terms');
 const exporter = require('./export');
 const { langOf, t } = require('./i18n');
 
@@ -118,9 +119,11 @@ function clientConfig(req) {
 const INLINE_CONFIG = new Set(['index.html', 'docs.html']);
 
 const pages = {};
-function appPage(name) {
-  pages[name] ??= fs.readFileSync(path.join(publicDir, name), 'utf8');
+// `source` gives the page's HTML per request (the terms: the version in force).
+function appPage(name, source = null) {
+  if (!source) pages[name] ??= fs.readFileSync(path.join(publicDir, name), 'utf8');
   return (req, res) => {
+    const raw = source ? source(req) : pages[name];
     // ?lang=cs|en gives every page a fixed language for search engines;
     // without it the visitor's browser decides.
     // The CS/EN switch also leaves a cookie so the page arrives in the chosen language.
@@ -141,7 +144,7 @@ function appPage(name) {
     }
     // Texts and values are filled in here, so the page does not change (or jump) when its scripts run.
     let html = assets
-      .translate(agents.fillPlaceholders(layout.render(name, pages[name], { lang, user: accounts.currentUser(req), admin: accounts.isAdmin(req) }), lang), lang)
+      .translate(agents.fillPlaceholders(layout.render(name, raw, { lang, user: accounts.currentUser(req), admin: accounts.isAdmin(req) }), lang), lang)
       .replace(/((?:src|href)=")\/_app\/([^"?]+)"/g, `$1/_app/$2?v=${assetVersion}"`);
     // What the page's script would show or hide first, decided here already.
     const user = accounts.currentUser(req);
@@ -181,7 +184,11 @@ app.get('/', securityHeaders, appPage('index.html'));
 // Without the admin's session the admin page does not exist, as far as anyone can tell.
 app.get(['/admin', '/admin/'], securityHeaders, (req, res, next) => (accounts.isAdmin(req) ? next() : notFoundPage(req, res)), appPage('admin.html'));
 app.get(['/docs', '/docs/'], securityHeaders, appPage('docs.html'));
-app.get(['/podminky', '/terms'], securityHeaders, appPage('terms.html'));
+// The terms in force, the history of changes and every version (see terms.js).
+app.get(['/podminky', '/terms'], securityHeaders, appPage('terms.html', () => terms.page()));
+app.get(['/podminky/zmeny', '/terms/changes'], securityHeaders, appPage('terms.html', () => terms.changesPage()));
+const termsVersion = appPage('terms.html', (req) => terms.page(req.params.day));
+app.get(['/podminky/:day', '/terms/:day'], securityHeaders, (req, res, next) => (terms.find(req.params.day) ? termsVersion(req, res, next) : next()));
 app.get(['/nahlasit', '/report'], securityHeaders, appPage('report.html'));
 app.get(['/soukromi', '/privacy'], securityHeaders, appPage('privacy.html'));
 app.get(['/ucet', '/account'], securityHeaders, appPage('account.html'));
@@ -710,6 +717,8 @@ admin.get('/sites/:id/audit', (req, res) => {
   const site = adminSite(req, res);
   if (site) res.json({ site: sites.publicSite(site), ...accounts.auditForSite(site.id, { cursor: req.query.cursor }) });
 });
+// Whether the rules or Claude pointed the site out (for the statement of reasons).
+const flaggedByChecks = (site) => Boolean(site.spam || ['spam', 'unsure'].includes(site.ai_verdict));
 // Tells the owner about a measure taken by the admin, with the reasons the
 // admin wrote (only when there are some).
 async function notifyMeasure(req, user, measure, params = {}) {
@@ -717,7 +726,11 @@ async function notifyMeasure(req, user, measure, params = {}) {
   if (!reason || !user || user.deleted_at && measure !== 'accountDeleted') return;
   await sendMail(req, {
     to: user.email, kind: 'measure', userId: user.id,
-    params: { measure: mail.measureText(langOf(req), measure, params), reason, contact: config.ABUSE_EMAIL, terms: `${config.PUBLIC_URL}/podminky` },
+    params: {
+      measure: mail.measureText(langOf(req), measure, params),
+      automation: mail.automationText(langOf(req), Boolean(params.automated)),
+      reason, contact: config.ABUSE_EMAIL, terms: `${config.PUBLIC_URL}/podminky`,
+    },
   });
 }
 
@@ -754,7 +767,7 @@ admin.post('/sites/:id/delete', async (req, res) => {
   if (!site) return;
   if (!site.deleted_at) {
     await sites.softDelete(site, { by: 'admin', ip: ipOf(req) });
-    await notifyMeasure(req, site.user_id && accounts.userById(site.user_id), 'siteDeleted', { name: site.name });
+    await notifyMeasure(req, site.user_id && accounts.userById(site.user_id), 'siteDeleted', { name: site.name, automated: flaggedByChecks(site) });
   }
   res.json({ ok: true });
 });
@@ -799,7 +812,7 @@ admin.post('/sites/:id/hide', async (req, res) => {
   if (!site) return;
   if (!site.hidden_at && !site.deleted_at) {
     sites.setHidden(site, true, { ip: ipOf(req) });
-    await notifyMeasure(req, site.user_id && accounts.userById(site.user_id), 'siteHidden', { name: site.name });
+    await notifyMeasure(req, site.user_id && accounts.userById(site.user_id), 'siteHidden', { name: site.name, automated: flaggedByChecks(site) });
   }
   res.json({ ok: true });
 });
@@ -819,7 +832,7 @@ admin.post('/sites/:id/review', async (req, res) => {
   res.json({ verdict: after.ai_verdict, reason: after.ai_reason });
 });
 // Announcements to every account: a change of the terms or a general notice.
-admin.get('/announcements', (req, res) => res.json({ items: announce.list(), recipients: announce.recipientCount() }));
+admin.get('/announcements', (req, res) => res.json({ items: announce.list(), recipients: announce.recipientCount(), termsVersions: announce.termsVersions() }));
 const announceFail = (req, res, err) => {
   if (!(err instanceof announce.AnnounceError)) throw err;
   return res.status(err.code === 'announceSentBefore' ? 409 : 400).json({ error: t(langOf(req), err.code), code: err.code, ...err.details });
@@ -918,7 +931,7 @@ admin.post('/reports/:id/take-down', async (req, res) => {
   if (owner && !owner.deleted_at) {
     await sendMail(req, {
       to: owner.email, kind: 'measure', userId: owner.id,
-      params: { measure: mail.measureText('cs', 'siteDeleted', { name: site.name }), reason: reasonCs, contact: config.ABUSE_EMAIL, terms: `${config.PUBLIC_URL}/podminky` },
+      params: { measure: mail.measureText('cs', 'siteDeleted', { name: site.name }), automation: mail.automationText('cs', false), reason: reasonCs, contact: config.ABUSE_EMAIL, terms: `${config.PUBLIC_URL}/podminky` },
     });
   }
   const closed = report.status === 'open' ? reports.close(report, `Web ${site.name} jsme smazali. Důvod: ${reasonCs}`) : report;

@@ -100,7 +100,7 @@ const TEMPLATES = {
       title: 'Opatření k vašemu účtu',
       body: ['Provozovatel služby freepages.dev přijal toto opatření: {measure}'],
       quote: { label: 'Odůvodnění', param: 'reason' },
-      after: ['Rozhodl o něm člověk, bez použití automatizovaných nástrojů. Opatření vychází z podmínek použití: {terms}', 'Proti rozhodnutí se můžete ohradit odpovědí na tento e-mail nebo na adrese {contact}. Tím není dotčeno vaše právo obrátit se na soud.'],
+      after: ['{automation} Opatření vychází z podmínek použití: {terms}', 'Proti rozhodnutí se můžete ohradit odpovědí na tento e-mail nebo na adrese {contact}. Tím není dotčeno vaše právo obrátit se na soud.'],
     },
   },
   en: {
@@ -190,7 +190,7 @@ const TEMPLATES = {
       title: 'A measure concerning your account',
       body: ['The operator of freepages.dev has taken this measure: {measure}'],
       quote: { label: 'Reasons', param: 'reason' },
-      after: ['The decision was made by a person, without automated tools. It is based on the terms of use: {terms}', 'You can object by replying to this e-mail or at {contact}. This does not affect your right to go to court.'],
+      after: ['{automation} It is based on the terms of use: {terms}', 'You can object by replying to this e-mail or at {contact}. This does not affect your right to go to court.'],
     },
   },
 };
@@ -209,6 +209,19 @@ const MEASURES = {
     accountDeleted: 'your account was closed and its sites are no longer publicly accessible.',
   },
 };
+// Whether automated checks helped to find what the measure is about (the
+// statement of reasons has to say so); the decision is always a person's.
+function automationText(lang, automated) {
+  if (lang === 'en') {
+    return automated
+      ? 'The site was pointed out by automated checks (rules and an artificial intelligence model); the decision was made by a person.'
+      : 'The decision was made by a person, without automated tools.';
+  }
+  return automated
+    ? 'Na web upozornila automatická kontrola (pravidla a model umělé inteligence), o opatření ale rozhodl člověk.'
+    : 'Rozhodl o něm člověk, bez použití automatizovaných nástrojů.';
+}
+
 function measureText(lang, measure, params = {}) {
   const text = (MEASURES[lang] || MEASURES.cs)[measure];
   return text.replace(/\{(\w+)\}/g, (_, k) => String(params[k] ?? ''));
@@ -327,20 +340,22 @@ function renderAnnouncement(a) {
     a.effective_on ? new Date(`${a.effective_on}T12:00:00Z`).toLocaleDateString(lang === 'en' ? 'en-GB' : 'cs-CZ', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : '';
   const paragraphs = (text) => String(text || '').split(/\n\s*\n/).map((t) => t.trim()).filter(Boolean);
   const terms = a.kind === 'terms';
-  const link = a.link || (terms ? `${config.PUBLIC_URL}/podminky` : '');
+  // A terms change links to its version; the history of changes is under it.
+  const link = a.link || (terms ? `${config.PUBLIC_URL}/podminky/${a.effective_on}` : '');
+  const changes = `${config.PUBLIC_URL}/podminky/zmeny`;
   const cs = terms
     ? {
         intro: [`Od ${date('cs')} platí nové podmínky použití služby freepages.dev.`],
         label: 'Co se mění',
         button: 'Přečíst nové podmínky',
-        after: [`Se změnou nemusíte souhlasit: do ${date('cs')} můžete smlouvu vypovědět smazáním účtu nebo e-mailem na ${config.ABUSE_EMAIL}. Pokud tak neučiníte, platí pro vás od tohoto dne nová verze.`],
+        after: [`Všechny verze podmínek a jejich změny: ${changes}`, `Se změnou nemusíte souhlasit: do ${date('cs')} můžete smlouvu vypovědět smazáním účtu nebo e-mailem na ${config.ABUSE_EMAIL}. Pokud tak neučiníte, platí pro vás od tohoto dne nová verze.`],
       }
     : { intro: [], button: 'Více informací', after: [] };
   const en = terms
     ? {
         intro: `The new freepages.dev terms of use apply from ${date('en')}.`,
         label: 'What changes',
-        button: `Read the new terms: ${link}`,
+        button: `Read the new terms: ${link}\nEvery version and its changes: ${changes}`,
         after: `You do not have to accept the change: until ${date('en')} you can end the contract by deleting your account or by e-mail to ${config.ABUSE_EMAIL}. Otherwise the new version applies to you from that day.`,
       }
     : { intro: '', button: link ? `More information: ${link}` : '', after: '' };
@@ -404,4 +419,4 @@ async function sendBatch(messages, { key } = {}) {
   return Array.isArray(body.errors) ? body.errors : [];
 }
 
-module.exports = { send, sendBatch, renderAnnouncement, outbox, measureText, render };
+module.exports = { automationText, send, sendBatch, renderAnnouncement, outbox, measureText, render };

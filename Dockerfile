@@ -10,6 +10,7 @@ RUN npm ci --omit=dev && npm cache clean --force
 
 COPY src ./src
 COPY public ./public
+COPY terms ./terms
 
 # The data volume is created from this directory, so it is owned by "node".
 RUN mkdir -p /data && chown node:node /data

@@ -7,6 +7,23 @@ const path = require('path');
 
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'publisher-test-'));
 
+// Terms versions that do not depend on today's date: an old one, the one
+// in force and one that applies in 2099 (the real text under each date).
+{
+  const dir = path.join(process.env.DATA_DIR, 'terms');
+  fs.mkdirSync(dir);
+  const real = fs.readFileSync(path.join(__dirname, '..', 'terms', '2026-10-21.html'), 'utf8');
+  const versions = [['2020-01-01', '1. 1. 2020', '1 January 2020'], ['2021-01-01', '1. 1. 2021', '1 January 2021'], ['2099-01-01', '1. 1. 2099', '1 January 2099']];
+  for (const [day, cs, en] of versions) {
+    fs.writeFileSync(path.join(dir, `${day}.html`), real.replace(/Platné od [^<]*/, `Platné od ${cs}`).replace(/Effective from [^<]*/, `Effective from ${en}`));
+  }
+  fs.writeFileSync(path.join(dir, 'versions.json'), JSON.stringify(versions.map(([effective]) => ({
+    effective,
+    changes: { cs: [`Změna ${effective}.`, 'Druhá změna.'], en: [`Change ${effective}.`, 'Second change.'] },
+  }))));
+  process.env.TERMS_DIR = dir;
+}
+
 // The whitelisted test server: same as adding the IPs in the admin panel.
 for (const ip of (process.env.TEST_WHITELIST || '').split(',').filter(Boolean)) {
   require('../src/db').open();

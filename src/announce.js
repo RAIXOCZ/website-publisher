@@ -11,6 +11,7 @@
 const { one, all, run, now, transaction } = require('./db');
 const accounts = require('./accounts');
 const mail = require('./mail');
+const terms = require('./terms');
 
 const BATCH = 100; // Resend's batch limit
 const PAUSE_MS = 600; // about two requests a second (Resend's default rate limit)
@@ -43,6 +44,9 @@ const WITH_COUNTS = `SELECT a.*,
     (SELECT COUNT(*) FROM announcement_recipients r WHERE r.announcement_id = a.id AND r.sent_at IS NOT NULL) AS sent,
     (SELECT COUNT(*) FROM announcement_recipients r WHERE r.announcement_id = a.id AND r.error IS NOT NULL) AS failed
   FROM announcements a`;
+
+// Versions of the terms that do not apply yet, with their changes (for the form).
+const termsVersions = () => terms.upcoming().map((v) => ({ effective: v.effective, changes: v.changes }));
 
 const list = () => all(`${WITH_COUNTS} ORDER BY a.id DESC LIMIT 50`).map(summary);
 
@@ -87,9 +91,11 @@ function validate(input) {
   };
   if (!a.subject_cs || !a.subject_en || !a.text_cs || !a.text_en) throw new AnnounceError('announceMissing');
   if (a.link && !/^https?:\/\//i.test(a.link)) throw new AnnounceError('announceLink');
+  // Only a published version that does not apply yet (see terms.js).
   if (kind === 'terms') {
-    if (!/^\d{4}-\d\d-\d\d$/.test(a.effective_on) || Number.isNaN(Date.parse(a.effective_on))) throw new AnnounceError('announceDate');
-    if (a.effective_on <= new Date().toISOString().slice(0, 10)) throw new AnnounceError('announceDate');
+    const version = terms.find(a.effective_on);
+    if (!version || terms.state(version) !== 'upcoming') throw new AnnounceError('announceVersion');
+    a.link = null; // always the version's own page
   }
   return a;
 }
@@ -190,4 +196,4 @@ function init() {
   setInterval(sendPending, 60_000).unref();
 }
 
-module.exports = { AnnounceError, create, preview, list, recipientCount, sendPending, init };
+module.exports = { AnnounceError, create, preview, list, termsVersions, recipientCount, sendPending, init };

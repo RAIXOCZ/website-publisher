@@ -691,7 +691,7 @@ let visits = null;
 /* ---------- announcements ---------- */
 
 const announceForm = $('#announce-form');
-const announceState = { kind: 'terms', items: [], recipients: 0, timer: null };
+const announceState = { kind: 'terms', items: [], recipients: 0, versions: [], timer: null };
 const field = (name) => announceForm.elements[name];
 const formatDay = (day) => new Date(`${day}T12:00:00Z`).toLocaleDateString(LANG, { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 const isoDay = (days) => new Date(Date.now() + days * 86400_000).toISOString().slice(0, 10);
@@ -701,7 +701,6 @@ function setAnnounceKind(kind) {
   announceState.kind = kind;
   for (const b of $('#announce-kind').children) b.setAttribute('aria-pressed', String(b.dataset.kind === kind));
   for (const el of announceForm.querySelectorAll('.terms-only')) el.hidden = kind !== 'terms';
-  field('effectiveOn').required = kind === 'terms';
   $('#announce-text-cs-label').textContent = t(kind === 'terms' ? 'announce.changesCs' : 'announce.textCs');
   $('#announce-text-en-label').textContent = t(kind === 'terms' ? 'announce.changesEn' : 'announce.textEn');
   // The usual subject of a terms change; a notice starts empty.
@@ -709,7 +708,15 @@ function setAnnounceKind(kind) {
     if (kind === 'terms' && !field(name).value) field(name).value = value;
     if (kind === 'notice' && field(name).value === value) field(name).value = '';
   }
-  field('link').placeholder = kind === 'terms' ? `${location.origin}/podminky` : 'https://';
+  // The texts belong to the kind: a terms change starts from its version's changes.
+  if (announceState.kind !== announceForm.dataset.kind) {
+    field('textCs').value = '';
+    field('textEn').value = '';
+    announceForm.dataset.kind = kind;
+    if (kind === 'terms') fillVersion();
+  }
+  // A terms change always links to the version's own page.
+  field('link').closest('label').hidden = kind === 'terms';
   checkAnnounce();
 }
 
@@ -722,8 +729,10 @@ const announceInput = () => ({
 function checkAnnounce() {
   const a = announceInput();
   const days = a.effectiveOn ? Math.round((Date.parse(a.effectiveOn) - Date.parse(isoDay(0))) / 86400_000) : null;
-  $('#announce-date-hint').textContent = days != null && days < 30 ? t('announce.dateShort', { days }) : t('announce.dateHint');
-  $('#announce-date-hint').classList.toggle('warn-text', days != null && days < 30);
+  $('#announce-date-hint').textContent = !announceState.versions.length
+    ? t('announce.noVersion')
+    : days != null && days < 30 ? t('announce.dateShort', { days }) : t('announce.dateHint', { url: `${location.origin}/podminky/${a.effectiveOn}` });
+  $('#announce-date-hint').classList.toggle('warn-text', !announceState.versions.length || (days != null && days < 30));
   const same = announceState.items.filter((b) =>
     b.kind === a.kind && (a.kind === 'terms' ? b.effectiveOn === a.effectiveOn : b.subjectCs.trim().toLowerCase() === a.subjectCs.toLowerCase()));
   const last = same[0];
@@ -745,6 +754,12 @@ async function loadAnnouncements() {
   const data = await api('/admin/announcements');
   announceState.items = data.items;
   announceState.recipients = data.recipients;
+  // Versions of the terms that do not apply yet: picking one fills in its changes.
+  const picked = field('effectiveOn').value;
+  announceState.versions = data.termsVersions;
+  field('effectiveOn').replaceChildren(...data.termsVersions.map((v) => new Option(t('announce.versionFrom', { date: formatDay(v.effective) }), v.effective)));
+  if (data.termsVersions.some((v) => v.effective === picked)) field('effectiveOn').value = picked;
+  else fillVersion();
   $('#announce-rows').replaceChildren(...data.items.map((a) => {
     const tr = document.createElement('tr');
     tr.innerHTML = '<td></td><td><b></b><p class="small muted"></p></td><td></td>';
@@ -763,6 +778,14 @@ async function loadAnnouncements() {
   }
 }
 
+function fillVersion() {
+  const v = announceState.versions.find((x) => x.effective === field('effectiveOn').value);
+  if (!v) return;
+  field('textCs').value = v.changes.cs.map((c) => `- ${c}`).join('\n');
+  field('textEn').value = v.changes.en.map((c) => `- ${c}`).join('\n');
+  checkAnnounce();
+}
+field('effectiveOn').addEventListener('change', fillVersion);
 for (const b of $('#announce-kind').children) b.addEventListener('click', () => setAnnounceKind(b.dataset.kind));
 announceForm.addEventListener('input', debounce(checkAnnounce, 150));
 $('#announce-preview').addEventListener('click', async () => {
@@ -801,8 +824,6 @@ ${t('announce.onlyNewText', { n: err.data.newRecipients })}`, { title: t('announ
     uiError(err);
   }
 });
-field('effectiveOn').value = isoDay(30);
-field('effectiveOn').min = isoDay(1);
 setAnnounceKind('terms');
 
 function showTab(tab) {

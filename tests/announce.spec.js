@@ -2,15 +2,14 @@
 const { test, expect } = require('./test');
 const { createAccount, signInAsAdmin, HEADERS } = require('./helpers');
 
-// A terms version of its own per test (the effective day identifies it).
-const futureDay = () => new Date(Date.now() + (40 + Math.floor(Math.random() * 3000)) * 86400_000).toISOString().slice(0, 10);
+// The test servers' terms: 2021-01-01 is in force, 2099-01-01 is upcoming (tests/start-server.js).
 const mails = async (request, email, subject = 'Změna podmínek') =>
   (await (await request.get('/api/dev/outbox')).json()).messages.filter((m) => m.to === email && m.kind === 'announcement' && m.subject.startsWith(subject));
 
 test('a terms change goes to every account once; a repeat goes only to accounts that did not get it', async ({ page, playwright, request }) => {
   const first = await createAccount(await playwright.request.newContext({ baseURL: 'http://localhost:4317' }));
   await signInAsAdmin(page);
-  const effectiveOn = futureDay();
+  const effectiveOn = '2099-01-01';
   const input = { kind: 'terms', effectiveOn, textCs: 'Nově zakazujeme spam.\n\nA ještě něco.', textEn: 'Spam is now forbidden.' };
 
   const res = await page.request.post('/api/admin/announcements', { headers: HEADERS, data: input });
@@ -26,7 +25,10 @@ test('a terms change goes to every account once; a repeat goes only to accounts 
   const day = new Date(`${effectiveOn}T12:00:00Z`);
   expect(mail.text).toContain(`Od ${day.toLocaleDateString('cs-CZ', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })} platí nové podmínky`);
   expect(mail.text).toContain('Co se mění:\nNově zakazujeme spam.\n\nA ještě něco.');
-  expect(mail.text).toContain('Přečíst nové podmínky: http://localhost:4317/podminky');
+  // The link goes to the new version, and the history of changes is there too.
+  expect(mail.text).toContain('Přečíst nové podmínky: http://localhost:4317/podminky/2099-01-01');
+  expect(mail.text).toContain('Všechny verze podmínek a jejich změny: http://localhost:4317/podminky/zmeny');
+  expect(mail.text).toContain('Read the new terms: http://localhost:4317/podminky/2099-01-01');
   expect(mail.text).toContain('můžete smlouvu vypovědět smazáním účtu');
   expect(mail.text).toContain('In English: Changes to the freepages.dev terms of use');
   expect(mail.text).toContain('Spam is now forbidden.');
@@ -55,8 +57,11 @@ test('announcements are checked and only for the admin', async ({ page, request 
   const missing = await post({ kind: 'notice', subjectCs: 'Ahoj', subjectEn: 'Hi', textCs: 'Text' });
   expect(missing.status()).toBe(400);
   expect((await missing.json()).error).toBe('Vyplňte předmět a text v češtině i angličtině.');
-  const past = await post({ kind: 'terms', effectiveOn: '2020-01-01', textCs: 'a', textEn: 'b' });
-  expect((await past.json()).error).toBe('Datum účinnosti musí být v budoucnu.');
+  // Only a prepared version that does not apply yet.
+  for (const effectiveOn of ['2021-01-01', '2098-05-05']) {
+    const wrong = await post({ kind: 'terms', effectiveOn, textCs: 'a', textEn: 'b' });
+    expect((await wrong.json()).error).toBe('Vyberte připravenou verzi podmínek, která ještě neplatí.');
+  }
   const link = await post({ kind: 'notice', subjectCs: 'A', subjectEn: 'B', textCs: 'a', textEn: 'b', link: 'javascript:alert(1)' });
   expect(link.status()).toBe(400);
 });
@@ -67,9 +72,13 @@ test('the Announcements tab sends a notice and warns before sending it again', a
   await page.goto('/admin');
   await page.locator('[data-tab=announce]').click();
   const panel = page.locator('[data-panel=announce]');
-  // A terms change starts 30 days ahead with the usual subject.
+  // A terms change offers the prepared version and fills in its changes.
   await expect(panel.locator('input[name=subjectCs]')).toHaveValue('Změna podmínek použití freepages.dev');
-  await expect(panel.locator('#announce-date-hint')).toHaveText('Podmínky slibují oznámení aspoň 30 dní předem.');
+  await expect(panel.locator('select[name=effectiveOn] option')).toHaveText(['Platí od 1. ledna 2099']);
+  await expect(panel.locator('textarea[name=textCs]')).toHaveValue('- Změna 2099-01-01.\n- Druhá změna.');
+  await expect(panel.locator('textarea[name=textEn]')).toHaveValue('- Change 2099-01-01.\n- Second change.');
+  await expect(panel.locator('#announce-date-hint')).toHaveText('Podmínky slibují oznámení aspoň 30 dní předem. E-mail odkáže na http://localhost:4317/podminky/2099-01-01.');
+  await expect(panel.locator('input[name=link]')).toBeHidden();
 
   const subject = `Údržba ${Date.now()}`;
   await panel.locator('[data-kind=notice]').click();
@@ -92,4 +101,43 @@ test('the Announcements tab sends a notice and warns before sending it again', a
   // offers only the accounts that do not have it (none here).
   await panel.locator('input[name=subjectCs]').fill(subject);
   await expect(panel.locator('#announce-earlier')).toContainText('Tohle oznámení už odešlo');
+});
+
+test('the terms page shows the version in force, announces the next one and keeps the history', async ({ page, request }) => {
+  await page.goto('/podminky');
+  const cs = page.locator('[data-lang=cs]');
+  await expect(cs.locator('.lead')).toHaveText('Platné od 1. 1. 2021');
+  await expect(cs.locator('.terms-note')).toContainText('Od 1. ledna 2099 platí nová verze podmínek.');
+  await cs.locator('.terms-note a', { hasText: 'Přečíst novou verzi' }).click();
+  await expect(page).toHaveURL('/podminky/2099-01-01');
+  await expect(cs.locator('.lead')).toHaveText('Platné od 1. 1. 2099');
+  await expect(cs.locator('.terms-note')).toContainText('Tato verze bude platit od 1. ledna 2099.');
+
+  await page.goto('/podminky/2020-01-01');
+  await expect(cs.locator('.terms-note')).toContainText('Toto je starší verze podmínek. Platila od 1. ledna 2020 do 31. prosince 2020.');
+
+  await page.goto('/podminky/zmeny');
+  await expect(cs.locator('h1')).toHaveText('Změny podmínek použití');
+  await expect(cs.locator('h2')).toHaveText(['Verze platná od 1. ledna 2099 připravovaná', 'Verze platná od 1. ledna 2021 platí teď', 'Verze platná od 1. ledna 2020 starší']);
+  await expect(cs.locator('li').first()).toHaveText('Změna 2099-01-01.');
+  await expect(cs.locator('a', { hasText: 'Celé znění' }).first()).toHaveAttribute('href', '/podminky/2099-01-01');
+  // English too, and an unknown version is not found.
+  expect(await (await request.get('/terms/changes?lang=en')).text()).toContain('Version effective from 1 January 2021');
+  expect((await request.get('/podminky/2019-01-01')).status()).toBe(404);
+  // Agents get the version in force as Markdown.
+  expect(await (await request.get('/podminky.md?lang=cs')).text()).toContain('Platné od 1. 1. 2021');
+});
+
+test('every real terms version has its page, matching date and changes in both languages', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const dir = path.join(__dirname, '..', 'terms');
+  const versions = JSON.parse(fs.readFileSync(path.join(dir, 'versions.json'), 'utf8'));
+  for (const v of versions) {
+    const html = fs.readFileSync(path.join(dir, `${v.effective}.html`), 'utf8');
+    const [y, m, d] = v.effective.split('-').map(Number);
+    expect(html, v.effective).toContain(`Platné od ${d}. ${m}. ${y}`);
+    expect(v.changes.cs.length, v.effective).toBeGreaterThan(0);
+    expect(v.changes.en.length, v.effective).toBe(v.changes.cs.length);
+  }
 });

@@ -243,7 +243,7 @@ label { display: block; font-weight: 600; margin-bottom: 8px; }
 .labeled { display: flex; flex-direction: column; gap: 6px; margin: 0; font-size: 14px; min-width: 0; }
 .labeled > input { font-weight: 400; }
 .row.align-end { align-items: flex-end; }
-input[type='text'], input[type='password'], input[type='email'], input[type='search'], input[type='date'] {
+input[type='text'], input[type='password'], input[type='email'], input[type='search'] {
   -webkit-appearance: none; appearance: none;
   width: 100%;
   padding: 11px 14px;
@@ -1145,8 +1145,12 @@ textarea:focus { border-color: var(--teal-2); box-shadow: 0 0 0 4px var(--ring);
 .announce-form { display: grid; gap: 14px; margin: 14px 0 28px; max-width: 900px; }
 .announce-form .terms-only[hidden] { display: none; }
 .announce-form .labeled > textarea { font-weight: 400; }
-.announce-form input[type='date'] { max-width: 220px; }
+.announce-form select { max-width: 260px; }
 .announce-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .announce-cols > div { display: grid; gap: 14px; align-content: start; }
 .warn-text { color: var(--danger); }
 @media (max-width: 720px) { .announce-cols { grid-template-columns: 1fr; } }
+
+/* Terms: a note about another version under the date */
+.terms-note { margin: 10px 0 0; padding: 2px 0 2px 14px; border-left: 3px solid var(--teal-2); }
+.terms-note a { margin-right: 12px; font-weight: 600; }

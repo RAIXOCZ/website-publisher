@@ -1,0 +1,32 @@
+[
+  {
+    "effective": "2026-10-21",
+    "changes": {
+      "cs": [
+        "Původní znění."
+      ],
+      "en": [
+        "The original version."
+      ]
+    }
+  },
+  {
+    "effective": "2027-02-01",
+    "changes": {
+      "cs": [
+        "Nové opatření: provozovatel může web skrýt před vyhledávači. Web přitom zůstane dostupný na své adrese (článek 6).",
+        "Zveřejněné weby může provozovatel kontrolovat automatizovanými nástroji včetně umělé inteligence, které upozorňují na možný spam. O opatřeních dál rozhoduje provozovatel osobně (článek 6).",
+        "V odůvodnění opatření se dozvíte, zda k odhalení obsahu přispěly automatizované nástroje (článek 6).",
+        "Mezi zakázaný spam výslovně patří weby, jejichž hlavním účelem je odkazovat na jiné weby kvůli jejich postavení ve vyhledávačích (článek 4).",
+        "Odkazy z webů na jiné weby se pro vyhledávače označují jako odkazy od uživatelů (článek 2)."
+      ],
+      "en": [
+        "New measure: the operator may hide a site from search engines. The site stays available at its address (section 6).",
+        "The operator may check published sites with automated tools, including artificial intelligence, which point out possible spam. The operator still makes decisions on measures personally (section 6).",
+        "The statement of reasons for a measure tells you whether automated tools helped to detect the content (section 6).",
+        "Spam explicitly includes sites whose main purpose is to link to other sites to improve their position in search engines (section 4).",
+        "Links from sites to other sites are marked for search engines as user links (section 2)."
+      ]
+    }
+  }
+]

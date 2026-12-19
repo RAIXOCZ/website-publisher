@@ -84,7 +84,8 @@ function toMarkdown(html) {
 
 // The part of a page in one language (pages hold both, one is hidden).
 function pageMarkdown(name, lang) {
-  const html = fs.readFileSync(path.join(publicDir, name), 'utf8');
+  // The terms: the version in force (see terms.js).
+  const html = name === 'terms.html' ? require('./terms').page() : fs.readFileSync(path.join(publicDir, name), 'utf8');
   const start = html.indexOf(`data-lang="${lang}"`);
   if (start < 0) return null;
   const from = html.lastIndexOf('<div', start);
