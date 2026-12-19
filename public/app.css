@@ -1154,3 +1154,4 @@ textarea:focus { border-color: var(--teal-2); box-shadow: 0 0 0 4px var(--ring);
 /* Terms: a note about another version under the date */
 .terms-note { margin: 10px 0 0; padding: 2px 0 2px 14px; border-left: 3px solid var(--teal-2); }
 .terms-note a { margin-right: 12px; font-weight: 600; }
+.terms-version { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }

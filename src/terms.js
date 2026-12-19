@@ -82,7 +82,7 @@ function changesPage() {
     const t = TEXT[lang];
     const items = [...versions].reverse().map((v) => {
       const s = state(v);
-      return `<h2>${t.version(v.effective)} <span class="chip${s === 'upcoming' ? ' chip-accent' : ''}">${t.states[s]}</span></h2>
+      return `<h2 class="terms-version">${t.version(v.effective)} <span class="chip${s === 'upcoming' ? ' chip-accent' : ''}">${t.states[s]}</span></h2>
           <ul>${v.changes[lang].map((c) => `<li>${esc(c)}</li>`).join('')}</ul>
           <p><a href="/podminky/${v.effective}">${t.full}</a></p>`;
     });
