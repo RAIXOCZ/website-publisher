@@ -1110,3 +1110,6 @@ textarea:focus { border-color: var(--teal-2); box-shadow: 0 0 0 4px var(--ring);
   :root { --glass-line: color-mix(in srgb, var(--ink) 25%, transparent); --glass: var(--page); --glass-strong: var(--page); }
 }
 .subhead { margin: 10px 0 0; font-size: 17px; }
+
+/* Why a site is flagged as possible link spam (admin). */
+.spam-why { color: var(--danger); margin: 2px 0 0; }

@@ -5,6 +5,7 @@ const path = require('path');
 const config = require('./config');
 const sites = require('./sites');
 const stats = require('./stats');
+const spam = require('./spam');
 const { langOf, t } = require('./i18n');
 
 // Sites served from the admin's own origin (PUBLIC_URL/<name>/) run in a
@@ -84,7 +85,10 @@ async function statOrNull(p) {
   }
 }
 
-function send(res, file, sandboxed) {
+// Pages up to this size get rel="nofollow ugc" on links to other hosts (see spam.js).
+const REWRITE_MAX = 2 * 1024 * 1024;
+
+async function send(res, file, sandboxed) {
   const headers = {
     // Always revalidate so a re-published site shows up immediately.
     'Cache-Control': 'no-cache',
@@ -94,6 +98,18 @@ function send(res, file, sandboxed) {
     headers['Content-Security-Policy'] = SANDBOX;
     // Sandboxed pages have an opaque origin; let them still fetch their own files.
     headers['Access-Control-Allow-Origin'] = '*';
+  }
+  if (/\.html?$/i.test(file)) {
+    const st = await statOrNull(file);
+    if (st && st.size <= REWRITE_MAX) {
+      // latin1 keeps every byte as it is, whatever the page's encoding.
+      const html = await fsp.readFile(file, 'latin1');
+      const out = spam.nofollow(html, res.req.hostname);
+      if (out !== html) {
+        res.set({ ...headers, 'Last-Modified': st.mtime.toUTCString() });
+        return res.type('html').send(Buffer.from(out, 'latin1'));
+      }
+    }
   }
   return new Promise((resolve, reject) => {
     res.sendFile(file, { headers, dotfiles: 'allow', lastModified: true, etag: true }, (err) => {
@@ -212,8 +228,9 @@ async function serveSite(req, res, name, subPath, basePath, previewRoot = null) 
   const takedown = !previewRoot && sites.takedownFor(name);
   if (takedown) return takenDown(res, name, takedown);
   const root = previewRoot || sites.siteDir(name);
-  // Previews are temporary: keep them out of search engines.
-  if (previewRoot) res.set('X-Robots-Tag', 'noindex, nofollow');
+  // Previews are temporary, and sites that look like link spam wait for the
+  // admin: keep both out of search engines.
+  if (previewRoot || sites.isSpam(name)) res.set('X-Robots-Tag', 'noindex, nofollow');
   if (!(await statOrNull(root))) {
     return noSuchSite(`<p>${t(lang, 'noSuchSiteText', { name: escapeHtml(name) })}</p>`);
   }

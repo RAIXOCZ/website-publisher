@@ -176,6 +176,11 @@ function open() {
   const userColumns = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
   if (!userColumns.includes('is_admin')) db.exec('ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0');
   if (!userColumns.includes('blocked_at')) db.exec('ALTER TABLE users ADD COLUMN blocked_at TEXT');
+  // Link spam (see spam.js): why a site looks like it, and whether the admin said it is fine.
+  const siteColumns = db.prepare('PRAGMA table_info(sites)').all().map((c) => c.name);
+  if (!siteColumns.includes('spam')) db.exec('ALTER TABLE sites ADD COLUMN spam TEXT');
+  if (!siteColumns.includes('spam_ok')) db.exec('ALTER TABLE sites ADD COLUMN spam_ok INTEGER NOT NULL DEFAULT 0');
+  if (!siteColumns.includes('spam_checked_at')) db.exec('ALTER TABLE sites ADD COLUMN spam_checked_at TEXT');
   return db;
 }
 

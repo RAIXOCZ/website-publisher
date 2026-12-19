@@ -21,6 +21,7 @@ const assets = require('./assets');
 const compression = require('compression');
 const stats = require('./stats');
 const reports = require('./reports');
+const spam = require('./spam');
 const { langOf, t } = require('./i18n');
 
 const app = express();
@@ -688,13 +689,16 @@ const adminUser = (req, res) => {
 
 // Lists for the admin, a page at a time: ?q= searches, ?deleted=active|deleted|all.
 const deletedFilter = (req) => (['active', 'deleted', 'all'].includes(req.query.deleted) ? req.query.deleted : 'active');
-admin.get('/sites', (req, res) =>
+admin.get('/sites', (req, res) => {
+  const page = sites.listPage({ admin: true, deleted: deletedFilter(req), onlySpam: req.query.spam === '1', ...listQuery(req) });
+  for (const item of page.items) if (item.spam) item.spamText = spam.describe(item.spam, langOf(req));
   res.json({
-    ...sites.listPage({ admin: true, deleted: deletedFilter(req), ...listQuery(req) }),
+    ...page,
     active: sites.countSites(),
     storage: { used: sites.storageUsed(), limit: config.TOTAL_MAX_GB * 1024 ** 3 },
-  }),
-);
+    spam: sites.countSpam(),
+  });
+});
 admin.get('/sites/:id/audit', (req, res) => {
   const site = adminSite(req, res);
   if (site) res.json({ site: sites.publicSite(site), ...accounts.auditForSite(site.id, { cursor: req.query.cursor }) });
@@ -761,6 +765,13 @@ admin.post('/sites/:id/purge', async (req, res) => {
 admin.post('/sites/:id/rename', async (req, res) => {
   const site = adminSite(req, res);
   if (site) res.json(await sites.rename(site, req.body?.name, { ip: ipOf(req), by: 'admin' }));
+});
+// A site flagged as link spam is fine: search engines may see it again.
+admin.post('/sites/:id/not-spam', (req, res) => {
+  const site = adminSite(req, res);
+  if (!site) return;
+  sites.clearSpam(site, { ip: ipOf(req) });
+  res.json({ ok: true });
 });
 admin.post('/sites/:id/reset-password', (req, res) => {
   const site = adminSite(req, res);

@@ -12,6 +12,7 @@ const config = require('./config');
 const { one, all, run, now, inMinutes, inDays, encodeCursor, decodeCursor, likeContains, pageSize } = require('./db');
 const accounts = require('./accounts');
 const mail = require('./mail');
+const spam = require('./spam');
 
 const NAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const RESERVED = new Set([
@@ -593,6 +594,41 @@ async function assertQuota(dir, { ownerId = null, replacing = null } = {}) {
   return bytes;
 }
 
+/**
+ * Reads the site's pages and stores whether it looks like link spam (see
+ * spam.js). A site the admin marked as fine is not flagged again. A failed
+ * check never fails a publish.
+ */
+async function checkSpam(site) {
+  try {
+    const reason = site.spam_ok ? null : await spam.scan(siteDir(site.name));
+    run('UPDATE sites SET spam = ?, spam_checked_at = ? WHERE id = ?', reason ? JSON.stringify(reason) : null, now(), site.id);
+    if (reason) accounts.audit('site.spam_flagged', { userId: site.user_id, siteId: site.id, siteName: site.name, detail: { reason: spam.describe(reason) } });
+  } catch (err) {
+    console.error('spam check failed:', site.name, err.message);
+  }
+}
+
+// Whether a live site is flagged as link spam (served with noindex).
+const isSpam = (name) => Boolean(one('SELECT spam FROM sites WHERE name = ? AND deleted_at IS NULL', name)?.spam);
+
+const countSpam = () => one('SELECT COUNT(*) AS n FROM sites WHERE spam IS NOT NULL AND deleted_at IS NULL').n;
+
+// The admin says a flagged site is fine: shown normally and never flagged again.
+function clearSpam(site, { ip }) {
+  run('UPDATE sites SET spam = NULL, spam_ok = 1 WHERE id = ?', site.id);
+  accounts.audit('site.spam_cleared', { userId: site.user_id, siteId: site.id, siteName: site.name, ip });
+}
+
+// Sites published before the check existed are checked once, one at a time, in the background.
+async function checkUnscanned() {
+  for (;;) {
+    const batch = all('SELECT * FROM sites WHERE spam_checked_at IS NULL AND deleted_at IS NULL AND purged_at IS NULL LIMIT 50');
+    if (!batch.length) return;
+    for (const site of batch) await checkSpam(site);
+  }
+}
+
 // Tells the admin by e-mail about every new site (not about their own).
 // Sent in the background: a failed e-mail never fails the publish.
 function notifyAdmin(site, via) {
@@ -612,6 +648,8 @@ function notifyAdmin(site, via) {
         files: site.files,
         size: mb >= 1 ? `${mb.toFixed(1)} MB` : `${Math.max(1, Math.round(site.bytes / 1024))} kB`,
         via: via || '–',
+        spamCs: site.spam ? `\nMožný spam, vyhledávače ho nevidí: ${spam.describe(JSON.parse(site.spam), 'cs')}` : '',
+        spamEn: site.spam ? `\nPossible spam, hidden from search engines: ${spam.describe(JSON.parse(site.spam), 'en')}` : '',
         admin: `${config.PUBLIC_URL}/admin`,
       },
     })
@@ -642,10 +680,11 @@ async function createSite({ requested, dir, userId = null, withPassword = false,
     );
     const site = siteById(Number(info.lastInsertRowid));
     accounts.audit('site.published', { userId, siteId: site.id, siteName: name, ip, detail: { files, bytes, email: accounts.userById(userId)?.email } });
+    await checkSpam(site);
     const result = { ...publicSite(site), replaced: false, hasIndex: fs.existsSync(path.join(siteDir(name), 'index.html')) };
     if (password) result.password = password;
     if (name !== requested) result.requestedName = requested;
-    notifyAdmin(site, via);
+    notifyAdmin(siteById(site.id), via);
     return result;
   } finally {
     busy.delete(name);
@@ -669,6 +708,7 @@ async function replaceSite(site, dir, { userId = null, ip, by = 'owner' }) {
       userId: site.user_id ?? userId, siteId: site.id, siteName: site.name, ip,
       detail: { files, bytes, email: accounts.userById(userId)?.email },
     });
+    await checkSpam(site);
     return { ...publicSite(siteById(site.id)), replaced: true, hasIndex: fs.existsSync(path.join(target, 'index.html')) };
   } finally {
     busy.delete(site.name);
@@ -793,6 +833,7 @@ const adminSite = (row) => ({
   purgeAfter: row.purge_after,
   owner: row.user_id ? { id: row.user_id, email: row.owner_email, firstName: row.owner_first, lastName: row.owner_last } : null,
   takenDown: Boolean(row.deleted_at && takedownFor(row.name)?.site_id === row.id),
+  spam: row.spam ? JSON.parse(row.spam) : null,
 });
 
 /**
@@ -801,7 +842,7 @@ const adminSite = (row) => ({
  * for the admin, the owner's e-mail and name); `deleted` is 'active'
  * (default), 'deleted' or 'all'. Returns { items, next, total }.
  */
-function listPage({ ownerId = null, q = '', deleted = 'active', cursor = null, limit = 50, admin = false } = {}) {
+function listPage({ ownerId = null, q = '', deleted = 'active', cursor = null, limit = 50, admin = false, onlySpam = false } = {}) {
   const where = ['s.purged_at IS NULL'];
   const args = [];
   if (ownerId) {
@@ -810,6 +851,7 @@ function listPage({ ownerId = null, q = '', deleted = 'active', cursor = null, l
   }
   if (deleted === 'active') where.push('s.deleted_at IS NULL');
   else if (deleted === 'deleted') where.push('s.deleted_at IS NOT NULL');
+  if (onlySpam) where.push('s.spam IS NOT NULL');
   const term = String(q || '').trim().toLowerCase();
   if (term) {
     const like = likeContains(term);
@@ -884,9 +926,14 @@ async function init() {
   await fsp.mkdir(config.TMP_DIR, { recursive: true });
   accounts.ensureAdmin();
   await migrateLegacy();
+  checkUnscanned().catch((err) => console.error('spam check failed:', err));
 }
 
 module.exports = {
+  isSpam,
+  countSpam,
+  clearSpam,
+  checkSpam,
   whoami,
   startUpload,
   addUploadPart,

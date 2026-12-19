@@ -70,7 +70,7 @@ const TEMPLATES = {
     adminNewSite: {
       subject: 'Nový web: {name}',
       title: 'Nový web {name}',
-      body: ['Na freepages.dev právě vznikl nový web {url}', 'Vlastník: {owner}\nSoubory: {files}, velikost: {size}\nZveřejněno přes: {via}'],
+      body: ['Na freepages.dev právě vznikl nový web {url}', 'Vlastník: {owner}\nSoubory: {files}, velikost: {size}\nZveřejněno přes: {via}{spamCs}'],
       button: 'Otevřít web',
       after: ['Weby spravujete v administraci: {admin}'],
     },
@@ -160,7 +160,7 @@ const TEMPLATES = {
     adminNewSite: {
       subject: 'New site: {name}',
       title: 'New site {name}',
-      body: ['A new site was just published on freepages.dev: {url}', 'Owner: {owner}\nFiles: {files}, size: {size}\nPublished via: {via}'],
+      body: ['A new site was just published on freepages.dev: {url}', 'Owner: {owner}\nFiles: {files}, size: {size}\nPublished via: {via}{spamEn}'],
       button: 'Open the site',
       after: ['Manage sites in the admin panel: {admin}'],
     },

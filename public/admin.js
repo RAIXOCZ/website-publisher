@@ -26,7 +26,12 @@ const cell = (tr, i) => tr.children[i];
 const query = (tab) => $(`.filter[data-for="${tab}"]`).value.trim();
 // The lists ask the server for one page at a time; search and filters too.
 const pageUrl = (path, tab, cursor) =>
-  `${path}?${new URLSearchParams({ q: query(tab), deleted: $(`#show-deleted-${tab}`).checked ? 'all' : 'active', ...(cursor ? { cursor } : {}) })}`;
+  `${path}?${new URLSearchParams({
+    q: query(tab),
+    deleted: $(`#show-deleted-${tab}`).checked ? 'all' : 'active',
+    ...(tab === 'sites' && $('#only-spam').checked ? { spam: '1' } : {}),
+    ...(cursor ? { cursor } : {}),
+  })}`;
 
 function button(label, action, extra = '') {
   return `<button class="btn btn-sm ${extra}" data-action="${action}">${label}</button>`;
@@ -55,6 +60,7 @@ const siteList = infiniteList({
     $('#storage-bar').style.width = `${(share * 100).toFixed(1)}%`;
     $('#storage-bar').classList.toggle('full', share >= 0.8);
     $('#stats').textContent = `${sitesLabel(page.total)}, ${t('usage.total', { used: formatBytes(used), limit: formatBytes(limit) })}`;
+    $('#spam-count').textContent = page.spam ? ` (${page.spam})` : '';
   },
 });
 
@@ -86,6 +92,11 @@ function siteRow(site) {
   // "Delete permanently" is offered only once a site is deleted.
   let actions;
   if (site.takenDown) $('.site-name', tr).insertAdjacentHTML('beforeend', `<span class="chip">${t('admin.takenDownChip')}</span>`);
+  if (site.spam) {
+    $('.site-name', tr).insertAdjacentHTML('beforeend', `<span class="chip chip-danger spam-chip">${t('admin.spamChip')}</span>`);
+    $('.site-size', tr).insertAdjacentHTML('afterend', '<p class="spam-why small"></p>');
+    $('.spam-why', tr).textContent = t('admin.spamWhy', { why: site.spamText });
+  }
   if (site.deletedAt) {
     const more = site.takenDown ? [[t('admin.liftTakedown'), 'lift'], '-'] : [];
     more.push([t('admin.purge'), 'purge', 'btn-danger']);
@@ -93,6 +104,7 @@ function siteRow(site) {
   }
   else {
     const more = [[t('row.rename'), 'rename']];
+    if (site.spam) more.unshift([t('admin.notSpam'), 'not-spam']);
     if (!site.owner) more.push([t('row.newPw'), 'password']);
     more.push('-', [t('row.delete'), 'delete', 'btn-danger']);
     actions = [
@@ -144,6 +156,9 @@ $('#site-rows').addEventListener('click', async (e) => {
       if (reason === null) return;
       await api(`/admin/sites/${site.id}/delete`, { method: 'POST', json: { reason } });
       toast(t('admin.deleted', { name }));
+    } else if (el.dataset.action === 'not-spam') {
+      await api(`/admin/sites/${site.id}/not-spam`, { method: 'POST' });
+      toast(t('admin.notSpamDone', { name }));
     } else if (el.dataset.action === 'lift') {
       if (!(await uiConfirm(t('admin.liftConfirm', { name }), { title: t('admin.liftTakedown'), ok: t('admin.liftTakedown') }))) return;
       await api(`/admin/sites/${site.id}/lift-takedown`, { method: 'POST' });
@@ -544,6 +559,7 @@ for (const el of document.querySelectorAll('[role=tab]')) el.addEventListener('c
 const lists = { sites: siteList, users: userList };
 for (const el of document.querySelectorAll('.filter')) el.addEventListener('input', debounce(() => lists[el.dataset.for].reset()));
 $('#show-deleted-sites').addEventListener('change', () => siteList.reset());
+$('#only-spam').addEventListener('change', () => siteList.reset());
 $('#show-deleted-users').addEventListener('change', () => userList.reset());
 $('#show-closed-reports').addEventListener('change', () => reportList.reset());
 // The link in the e-mail about a new report opens its tab.
