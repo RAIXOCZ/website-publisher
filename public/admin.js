@@ -61,6 +61,8 @@ const siteList = infiniteList({
     $('#storage-bar').classList.toggle('full', share >= 0.8);
     $('#stats').textContent = `${sitesLabel(page.total)}, ${t('usage.total', { used: formatBytes(used), limit: formatBytes(limit) })}`;
     $('#spam-count').textContent = page.spam ? ` (${page.spam})` : '';
+    $('#count-spam').textContent = page.spam;
+    $('#count-spam').classList.toggle('count-alert', page.spam > 0);
   },
 });
 
@@ -543,11 +545,135 @@ $('#whitelist-rows').addEventListener('click', async (e) => {
   await load();
 });
 
+/* ---------- export ---------- */
+
+// A plain download: the browser streams the file to disk, so a .zip of every site works too.
+for (const item of document.querySelectorAll('[data-export]')) {
+  item.addEventListener('click', () => {
+    closeRowMenus();
+    const link = document.createElement('a');
+    link.href = `/api/admin/export/${item.dataset.export}`;
+    link.download = '';
+    document.body.append(link);
+    link.click();
+    link.remove();
+    toast(t('export.started'));
+  });
+}
+
+/* ---------- spam statistics ---------- */
+
+const spamState = { days: 30, data: null };
+const percent = (part, whole) => (whole ? `${Math.round((part / whole) * 100)} %` : '0 %');
+
+// Rows of "label … number"; `onClick` makes the label a button.
+function statRows(list, rows, { onClick = null } = {}) {
+  list.replaceChildren(
+    ...(rows.length ? rows : [{ label: t('spam.none') }]).map((row) => {
+      const li = document.createElement('li');
+      li.innerHTML = '<span class="stat-name"><b></b><span class="muted small"></span></span><span class="num"></span>';
+      const name = $('b', li);
+      if (onClick && row.count != null) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'link-btn';
+        button.textContent = row.label;
+        button.addEventListener('click', () => onClick(row));
+        name.replaceWith(button);
+      } else name.textContent = row.label;
+      if (!row.count && row.count !== 0) li.classList.add('muted');
+      $('.muted.small', li).textContent = row.note || '';
+      $('.num', li).textContent = row.count == null ? '' : row.count.toLocaleString(LANG);
+      return li;
+    }),
+  );
+}
+
+async function loadSpam() {
+  const root = $('#spam-stats');
+  root.classList.add('loading');
+  try {
+    spamState.data = await api(`/admin/spam?days=${spamState.days}`);
+  } finally {
+    root.classList.remove('loading');
+  }
+  const d = spamState.data;
+  $('#count-spam').textContent = d.now;
+  $('[data-stat=now]', root).textContent = d.now.toLocaleString(LANG);
+  $('[data-stat=sites]', root).textContent = d.totals.sites.toLocaleString(LANG);
+  $('[data-stat=spam]', root).textContent = `${d.totals.spam.toLocaleString(LANG)} (${percent(d.totals.spam, d.totals.sites)})`;
+  $('[data-stat=deleted]', root).textContent = d.totals.deleted.toLocaleString(LANG);
+  $('[data-stat=cleared]', root).textContent = d.totals.cleared.toLocaleString(LANG);
+  drawSpamChart();
+
+  statRows($('#spam-reasons'), [
+    { label: t('spam.reasonWords'), count: d.reasons.words },
+    { label: t('spam.reasonLinks'), count: d.reasons.links },
+    { label: t('spam.reasonRedirect'), count: d.reasons.redirect },
+  ].filter((r) => r.count));
+  statRows($('#spam-channels'), d.channels.map((c) => ({
+    label: t(`spam.via.${c.via}`) === `spam.via.${c.via}` ? c.via : t(`spam.via.${c.via}`),
+    note: t('spam.ofSites', { spam: c.spam, sites: c.sites, share: percent(c.spam, c.sites) }),
+    count: c.spam,
+  })));
+  // An account opens its flagged sites in the Sites tab.
+  statRows($('#spam-accounts'), d.accounts.map((a) => ({
+    label: a.email,
+    note: [
+      t('spam.ofSites', { spam: a.spam, sites: a.sites, share: percent(a.spam, a.sites) }),
+      t('spam.since', { date: formatDateTime(a.createdAt) }),
+      a.createdIp,
+      a.blocked ? t('spam.blocked') : '',
+      a.deleted ? t('spam.accountDeleted') : '',
+    ].filter(Boolean).join(', '),
+    count: a.spam,
+    email: a.email,
+  })), {
+    onClick: (row) => {
+      $('.filter[data-for="sites"]').value = row.email;
+      $('#only-spam').checked = true;
+      $('#show-deleted-sites').checked = true;
+      siteList.reset();
+      showTab('sites');
+    },
+  });
+  if (d.accountCount > d.accounts.length) $('#spam-accounts').insertAdjacentHTML('beforeend', `<li class="muted small">${t('spam.moreAccounts', { n: d.accountCount })}</li>`);
+  statRows($('#spam-ips'), d.ips.map((r) => ({ label: r.value, count: r.count })));
+  statRows($('#spam-targets'), d.targets.map((r) => ({ label: r.value, count: r.count })));
+  statRows($('#spam-words'), d.words.map((r) => ({ label: r.value, count: r.count })));
+}
+
+function drawSpamChart() {
+  if (!spamState.data || $('#spam-stats').closest('[hidden]')) return;
+  drawChart($('#spam-stats .chart'), spamState.data.buckets, 'day', {
+    part: 'spam',
+    tip: (b) => t('spam.tip', { sites: b.views, spam: b.spam }),
+    empty: 'spam.noSites',
+    aria: 'spam.aria',
+  });
+}
+
+for (const days of [7, 30, 90]) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = t('spam.days', { n: days });
+  button.setAttribute('aria-pressed', String(days === spamState.days));
+  button.addEventListener('click', () => {
+    spamState.days = days;
+    for (const b of $('#spam-days').children) b.setAttribute('aria-pressed', String(b === button));
+    loadSpam().catch(uiError);
+  });
+  $('#spam-days').append(button);
+}
+$('#spam-days').setAttribute('aria-label', t('stats.range'));
+new ResizeObserver(drawSpamChart).observe($('#spam-stats .chart'));
+
 /* ---------- tabs and filters ---------- */
 
 // Built when the tab is first opened, over the active sites.
 let visits = null;
 function showTab(tab) {
+  if (tab === 'spam') loadSpam().catch(uiError);
   if (tab === 'visits') {
     if (visits) visits.reload();
     else visits = statsPanel($('#visits'), { endpoint: '/admin/stats', sites: '/admin/sites', siteCount: data.activeSites });

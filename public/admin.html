@@ -27,6 +27,7 @@
               <button type="button" role="tab" data-tab="sites" aria-selected="true"><span data-i18n="admin.tabSites">Weby</span> <span class="count" id="count-sites">0</span></button>
               <button type="button" role="tab" data-tab="reports" aria-selected="false"><span data-i18n="admin.tabReports">Nahlášení</span> <span class="count" id="count-reports">0</span></button>
               <button type="button" role="tab" data-tab="users" aria-selected="false"><span data-i18n="admin.tabUsers">Uživatelé</span> <span class="count" id="count-users">0</span></button>
+              <button type="button" role="tab" data-tab="spam" aria-selected="false"><span data-i18n="admin.tabSpam">Spam</span> <span class="count" id="count-spam">0</span></button>
               <button type="button" role="tab" data-tab="visits" aria-selected="false"><span data-i18n="stats.title">Návštěvnost</span></button>
               <button type="button" role="tab" data-tab="whitelist" aria-selected="false"><span data-i18n="admin.tabWhitelist">IP whitelist</span> <span class="count" id="count-whitelist">0</span></button>
             </nav>
@@ -43,6 +44,15 @@
             <label class="check"><input type="checkbox" id="show-deleted-sites"> <span data-i18n="admin.showDeleted">Zobrazit smazané</span></label>
             <label class="check"><input type="checkbox" id="only-spam"> <span data-i18n="admin.onlySpam">Jen možný spam</span><span id="spam-count"></span></label>
             <span class="toolbar-stats" id="stats"></span>
+            <div class="more export-menu">
+              <button type="button" class="btn btn-sm more-btn" aria-haspopup="menu" aria-expanded="false" data-i18n="export.button">Exportovat</button>
+              <div class="menu glass row-menu" role="menu" hidden>
+                <button type="button" role="menuitem" data-export="sites.csv" data-i18n="export.csv">Adresy všech webů (CSV)</button>
+                <button type="button" role="menuitem" data-export="sites.zip" data-i18n="export.zip">Všechny weby se soubory (.zip)</button>
+                <hr>
+                <button type="button" role="menuitem" data-export="sites.csv?spam=1" data-i18n="export.spamCsv">Adresy možného spamu (CSV)</button>
+              </div>
+            </div>
           </div>
           <div class="table-wrap">
             <table>
@@ -96,6 +106,31 @@
               <tbody id="user-rows"></tbody>
             </table>
             <div class="empty" id="users-empty" hidden data-i18n="admin.emptyUsers">Žádní uživatelé.</div>
+          </div>
+        </section>
+
+        <section class="table-panel glass" data-panel="spam" hidden>
+          <div class="stats" id="spam-stats">
+            <div class="stats-filters">
+              <div class="segmented" role="group" id="spam-days"></div>
+            </div>
+            <div class="stats-tiles">
+              <div class="stat-tile"><span class="stat-label" data-i18n="spam.now">Možný spam teď</span><b class="stat-value" data-stat="now">0</b></div>
+              <div class="stat-tile"><span class="stat-label" data-i18n="spam.newSites">Nové weby</span><b class="stat-value" data-stat="sites">0</b></div>
+              <div class="stat-tile"><span class="stat-label" data-i18n="spam.newSpam">Z toho možný spam</span><b class="stat-value" data-stat="spam">0</b></div>
+              <div class="stat-tile"><span class="stat-label" data-i18n="spam.deleted">Spam už smazaný</span><b class="stat-value" data-stat="deleted">0</b></div>
+              <div class="stat-tile"><span class="stat-label" data-i18n="spam.cleared">Označeno, že není spam</span><b class="stat-value" data-stat="cleared">0</b></div>
+            </div>
+            <div class="chart" role="img"><svg></svg><div class="chart-tip" hidden><b></b><span></span></div><p class="chart-empty" hidden></p></div>
+            <p class="chart-legend small"><span class="key key-part"></span><span data-i18n="spam.legendSpam">Možný spam</span><span class="key"></span><span data-i18n="spam.legendOther">Ostatní nové weby</span></p>
+            <div class="spam-lists">
+              <div><h3 data-i18n="spam.reasons">Proč byly označené</h3><ul class="stat-list" id="spam-reasons"></ul></div>
+              <div><h3 data-i18n="spam.channels">Jak byly zveřejněné</h3><ul class="stat-list" id="spam-channels"></ul></div>
+              <div class="wide"><h3 data-i18n="spam.accounts">Účty s nejvíc spamem</h3><ul class="stat-list" id="spam-accounts"></ul></div>
+              <div><h3 data-i18n="spam.ips">IP adresy</h3><ul class="stat-list" id="spam-ips"></ul></div>
+              <div><h3 data-i18n="spam.targets">Na které weby odkazují</h3><ul class="stat-list" id="spam-targets"></ul></div>
+              <div><h3 data-i18n="spam.words">Slova</h3><ul class="stat-list" id="spam-words"></ul></div>
+            </div>
           </div>
         </section>
 

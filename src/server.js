@@ -22,6 +22,7 @@ const compression = require('compression');
 const stats = require('./stats');
 const reports = require('./reports');
 const spam = require('./spam');
+const exporter = require('./export');
 const { langOf, t } = require('./i18n');
 
 const app = express();
@@ -765,6 +766,19 @@ admin.post('/sites/:id/purge', async (req, res) => {
 admin.post('/sites/:id/rename', async (req, res) => {
   const site = adminSite(req, res);
   if (site) res.json(await sites.rename(site, req.body?.name, { ip: ipOf(req), by: 'admin' }));
+});
+// Every live site (?spam=1: only possible spam) as a list of addresses or as files.
+admin.get('/export/sites.csv', (req, res) => exporter.csv(res, { onlySpam: req.query.spam === '1' }));
+admin.get('/export/sites.zip', (req, res) =>
+  exporter.zip(res, { onlySpam: req.query.spam === '1' }).catch((err) => {
+    console.error('export failed:', err);
+    res.destroy(err);
+  }),
+);
+// Link spam statistics for the admin; ?days=7|30|90.
+admin.get('/spam', (req, res) => {
+  const days = [7, 30, 90].includes(Number(req.query.days)) ? Number(req.query.days) : 30;
+  res.json(sites.spamStats(days));
 });
 // A site flagged as link spam is fine: search engines may see it again.
 admin.post('/sites/:id/not-spam', (req, res) => {

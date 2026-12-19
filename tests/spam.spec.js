@@ -82,3 +82,93 @@ test('a clean site that is later filled with spam gets flagged on update', async
   expect((await publishViaApi(request, name, linkFarm(), { overwrite: '1' })).status).toBe(200);
   expect((await request.get(`/${name}/`)).headers()['x-robots-tag']).toBe('noindex, nofollow');
 });
+
+test('the Spam tab shows statistics of flagged sites; an account opens its sites', async ({ page, request }) => {
+  const name = unique('stat');
+  expect((await publishViaApi(request, name, linkFarm(9))).status).toBe(200);
+  await signInAsAdmin(page);
+
+  const stats = await (await page.request.get('/api/admin/spam?days=7')).json();
+  expect(stats.buckets).toHaveLength(7);
+  const today = stats.buckets.at(-1);
+  expect(today.spam).toBeGreaterThanOrEqual(1);
+  expect(today.views).toBeGreaterThanOrEqual(today.spam);
+  expect(stats.totals.spam).toBeGreaterThanOrEqual(1);
+  expect(stats.reasons.links).toBeGreaterThanOrEqual(1);
+  expect(stats.channels.find((c) => c.via === 'apiKey').spam).toBeGreaterThanOrEqual(1);
+  expect(stats.targets.map((r) => r.value)).toContain('partner0.example');
+  expect(stats.accounts.length).toBeGreaterThanOrEqual(1);
+  // Not for anyone else.
+  expect((await request.get('/api/admin/spam')).status()).toBe(404);
+
+  await page.goto('/admin');
+  await page.locator('[data-tab=spam]').click();
+  const panel = page.locator('[data-panel=spam]');
+  await expect(panel.locator('[data-stat=sites]')).not.toHaveText('0');
+  await expect(panel.locator('.chart .bars path.part').first()).toBeVisible();
+  await expect(panel.locator('#spam-channels')).toContainText('API klíč');
+  await expect(panel.locator('#spam-targets')).toContainText('partner0.example');
+  await expect(page.locator('#count-spam')).not.toHaveText('0');
+  await panel.locator('[aria-pressed]', { hasText: '90 dní' }).click();
+  await expect(panel.locator('[aria-pressed=true]', { hasText: '90 dní' })).toBeVisible();
+
+  // The account opens the Sites tab with its flagged sites.
+  await panel.locator('#spam-accounts .link-btn').first().click();
+  await expect(page.locator('[data-panel=sites]')).toBeVisible();
+  await expect(page.locator('#only-spam')).toBeChecked();
+  await expect(page.locator('#site-rows .spam-chip').first()).toBeVisible();
+});
+
+test('the admin exports the addresses as CSV and every live site as a .zip', async ({ page, request }) => {
+  const yauzl = require('yauzl');
+  const clean = unique('exp');
+  const flagged = unique('expspam');
+  expect((await publishViaApi(request, clean, '<h1>Export me, "quoted", ok</h1>')).status).toBe(200);
+  expect((await publishViaApi(request, flagged, linkFarm())).status).toBe(200);
+  expect((await request.get('/api/admin/export/sites.csv')).status()).toBe(404);
+  await signInAsAdmin(page);
+
+  const csv = await page.request.get('/api/admin/export/sites.csv');
+  expect(csv.headers()['content-type']).toContain('text/csv');
+  expect(csv.headers()['content-disposition']).toMatch(/attachment; filename="freepages-sites-\d{4}-\d\d-\d\d\.csv"/);
+  const lines = (await csv.text()).replace(/^\uFEFF/, '').trim().split('\r\n');
+  expect(lines[0]).toBe('name,url,owner_email,owner_name,files,bytes,created_at,updated_at,published_via,possible_spam');
+  expect(lines.find((l) => l.startsWith(`${clean},`))).toContain(`/${clean}/`);
+  expect(lines.find((l) => l.startsWith(`${flagged},`))).toContain('12 links to 12 other sites');
+  const spamOnly = await (await page.request.get('/api/admin/export/sites.csv?spam=1')).text();
+  expect(spamOnly).toContain(`${flagged},`);
+  expect(spamOnly).not.toContain(`${clean},`);
+
+  // Through the menu, as a download.
+  await page.goto('/admin');
+  await page.locator('.export-menu .more-btn').click();
+  const download = page.waitForEvent('download');
+  await page.locator('[data-export="sites.zip"]').click();
+  expect((await download).suggestedFilename()).toMatch(/^freepages-sites-.*\.zip$/);
+
+  const zip = await page.request.get('/api/admin/export/sites.zip');
+  expect(zip.headers()['content-type']).toBe('application/zip');
+  const body = await zip.body();
+  const entries = await new Promise((resolve, reject) => {
+    yauzl.fromBuffer(body, { lazyEntries: true }, (err, archive) => {
+      if (err) return reject(err);
+      const found = {};
+      archive.on('entry', (entry) => {
+        archive.openReadStream(entry, (e, stream) => {
+          if (e) return reject(e);
+          const chunks = [];
+          stream.on('data', (c) => chunks.push(c));
+          stream.on('end', () => {
+            found[entry.fileName] = Buffer.concat(chunks).toString();
+            archive.readEntry();
+          });
+        });
+      });
+      archive.on('end', () => resolve(found));
+      archive.readEntry();
+    });
+  });
+  expect(entries[`${clean}/index.html`]).toBe('<h1>Export me, "quoted", ok</h1>');
+  expect(entries[`${flagged}/index.html`]).toContain('partner11.example');
+  expect(entries['sites.csv']).toContain(`${clean},`);
+});

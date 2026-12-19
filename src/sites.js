@@ -606,6 +606,7 @@ async function checkSpam(site) {
     if (reason) accounts.audit('site.spam_flagged', { userId: site.user_id, siteId: site.id, siteName: site.name, detail: { reason: spam.describe(reason) } });
   } catch (err) {
     console.error('spam check failed:', site.name, err.message);
+    run('UPDATE sites SET spam_checked_at = ? WHERE id = ?', now(), site.id); // not again and again
   }
 }
 
@@ -620,13 +621,90 @@ function clearSpam(site, { ip }) {
   accounts.audit('site.spam_cleared', { userId: site.user_id, siteId: site.id, siteName: site.name, ip });
 }
 
-// Sites published before the check existed are checked once, one at a time, in the background.
+// Sites published before the check existed are checked once, one at a time,
+// in the background; so are flagged sites from before the reason listed the
+// sites they link to.
 async function checkUnscanned() {
-  for (;;) {
-    const batch = all('SELECT * FROM sites WHERE spam_checked_at IS NULL AND deleted_at IS NULL AND purged_at IS NULL LIMIT 50');
+  for (let last = 0; ;) {
+    const batch = all(
+      `SELECT * FROM sites WHERE id > ? AND deleted_at IS NULL AND purged_at IS NULL
+       AND (spam_checked_at IS NULL OR (spam IS NOT NULL AND spam NOT LIKE '%"targets"%')) ORDER BY id LIMIT 50`,
+      last,
+    );
     if (!batch.length) return;
     for (const site of batch) await checkSpam(site);
+    last = batch.at(-1).id;
   }
+}
+
+// How a site was published, from the text stored at publish time.
+const VIA_KEYS = { web: 'web', 'web (potvrzení e-mailem)': 'email', 'API klíč': 'apiKey', MCP: 'mcp', 'web (heslo k webu)': 'password' };
+
+/**
+ * Link spam over the last `days` days, by the day a site was published:
+ * totals, sites per day (all and flagged), and what the flagged sites have
+ * in common: reasons, how they were published, accounts, IP addresses,
+ * words and the sites they link to. Flagged sites deleted since count too.
+ */
+function spamStats(days = 30) {
+  const since = new Date(Date.now() - (days - 1) * 86400_000).toISOString().slice(0, 10);
+  const range = "s.created_at >= ? AND s.purged_at IS NULL";
+  const daily = new Map(all(
+    `SELECT substr(s.created_at, 1, 10) AS day, COUNT(*) AS sites, SUM(s.spam IS NOT NULL) AS spam
+     FROM sites s WHERE ${range} GROUP BY day`, since,
+  ).map((r) => [r.day, r]));
+  const buckets = [];
+  for (let i = days - 1; i >= 0; i--) {
+    const day = new Date(Date.now() - i * 86400_000).toISOString().slice(0, 10);
+    buckets.push({ t: `${day}T00`, views: daily.get(day)?.sites ?? 0, spam: daily.get(day)?.spam ?? 0 });
+  }
+  const totals = one(
+    `SELECT COUNT(*) AS sites, SUM(s.spam IS NOT NULL) AS spam,
+       SUM(s.spam IS NOT NULL AND s.deleted_at IS NOT NULL) AS deleted, SUM(s.spam_ok) AS cleared
+     FROM sites s WHERE ${range}`, since,
+  );
+  const flagged = all(
+    `SELECT s.id, s.spam, s.published_via, s.user_id, u.email, u.created_ip, u.created_at AS user_created,
+       (SELECT ip FROM audit_log a WHERE a.site_id = s.id AND a.action = 'site.published' ORDER BY a.id LIMIT 1) AS ip
+     FROM sites s LEFT JOIN users u ON u.id = s.user_id WHERE ${range} AND s.spam IS NOT NULL`, since,
+  );
+  const tally = (key) => {
+    const counts = new Map();
+    for (const row of flagged) for (const value of new Set([].concat(key(row) ?? []))) counts.set(value, (counts.get(value) || 0) + 1);
+    return [...counts].sort((a, b) => b[1] - a[1]);
+  };
+  const reasons = flagged.map((r) => JSON.parse(r.spam));
+  // Channels: every site in the range, flagged or not.
+  const channels = all(
+    `SELECT s.published_via AS via, COUNT(*) AS sites, SUM(s.spam IS NOT NULL) AS spam FROM sites s WHERE ${range} GROUP BY via ORDER BY spam DESC, sites DESC`, since,
+  ).map((r) => ({ via: r.via == null ? 'unknown' : VIA_KEYS[r.via] || r.via, sites: r.sites, spam: r.spam }));
+  const accounts = all(
+    `SELECT u.id, u.email, u.first_name, u.last_name, u.created_at, u.created_ip, u.blocked_at, u.deleted_at,
+       COUNT(*) AS spam, (SELECT COUNT(*) FROM sites x WHERE x.user_id = u.id AND x.purged_at IS NULL) AS sites
+     FROM sites s JOIN users u ON u.id = s.user_id WHERE ${range} AND s.spam IS NOT NULL
+     GROUP BY u.id ORDER BY spam DESC, u.id DESC LIMIT 10`, since,
+  ).map((u) => ({
+    id: u.id, email: u.email, name: `${u.first_name} ${u.last_name}`.trim(), createdAt: u.created_at, createdIp: u.created_ip,
+    blocked: Boolean(u.blocked_at), deleted: Boolean(u.deleted_at), spam: u.spam, sites: u.sites,
+  }));
+  const top = (pairs, n = 10) => pairs.slice(0, n).map(([value, count]) => ({ value, count }));
+  return {
+    days,
+    now: one('SELECT COUNT(*) AS n FROM sites WHERE spam IS NOT NULL AND deleted_at IS NULL').n,
+    totals: { sites: totals.sites, spam: totals.spam ?? 0, deleted: totals.deleted ?? 0, cleared: totals.cleared ?? 0 },
+    buckets,
+    reasons: {
+      words: reasons.filter((r) => r.words).length,
+      links: reasons.filter((r) => r.links).length,
+      redirect: reasons.filter((r) => r.redirect).length,
+    },
+    channels,
+    accounts,
+    accountCount: new Set(flagged.map((r) => r.user_id ?? `ip:${r.ip}`)).size,
+    ips: top(tally((r) => r.ip || r.created_ip)),
+    words: top(tally((r) => JSON.parse(r.spam).words)),
+    targets: top(tally((r) => JSON.parse(r.spam).targets)),
+  };
 }
 
 // Tells the admin by e-mail about every new site (not about their own).
@@ -675,8 +753,8 @@ async function createSite({ requested, dir, userId = null, withPassword = false,
     }
     const t = now();
     const info = run(
-      'INSERT INTO sites (name, user_id, password_hash, salt, files, bytes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-      name, userId, hash, salt, files, bytes, t, t,
+      'INSERT INTO sites (name, user_id, password_hash, salt, files, bytes, created_at, updated_at, published_via) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      name, userId, hash, salt, files, bytes, t, t, via || null,
     );
     const site = siteById(Number(info.lastInsertRowid));
     accounts.audit('site.published', { userId, siteId: site.id, siteName: name, ip, detail: { files, bytes, email: accounts.userById(userId)?.email } });
@@ -931,6 +1009,7 @@ async function init() {
 
 module.exports = {
   isSpam,
+  spamStats,
   countSpam,
   clearSpam,
   checkSpam,

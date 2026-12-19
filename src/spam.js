@@ -81,6 +81,7 @@ async function scan(dir) {
   let worstPage = null; // the page with the most links to other hosts
   let redirect = null;
   let wordsInLinks = false;
+  const targets = new Map(); // other hosts the pages link to, and how often
   for (const file of await htmlFiles(dir)) {
     const stat = await fsp.stat(file).catch(() => null);
     if (!stat || stat.size > LIMITS.fileBytes || total + stat.size > LIMITS.totalBytes) continue;
@@ -97,10 +98,14 @@ async function scan(dir) {
       const href = HREF_RE.exec(attrs);
       const host = hostOf(href && (href[1] ?? href[2] ?? href[3]));
       if (!host) continue;
-      if (`${href[0]} ${inner}`.match(WORD_RE)) wordsInLinks = true;
+      for (const m of `${href[0]} ${inner}`.matchAll(WORD_RE)) {
+        wordsInLinks = true;
+        if (!words.has(m[0].toLowerCase())) words.set(m[0].toLowerCase(), 1);
+      }
       if (isCommon(host)) continue;
       links++;
       hosts.add(host);
+      targets.set(host, (targets.get(host) || 0) + 1);
     }
     const ownWords = text ? text.split(' ').length : 0;
     if (links >= LINKS_MIN && ownWords / links < WORDS_PER_LINK && (!worstPage || links > worstPage.links)) {
@@ -117,7 +122,11 @@ async function scan(dir) {
   if (wordsInLinks || count >= 3) reason.words = [...words.keys()].slice(0, 5);
   if (worstPage) Object.assign(reason, worstPage);
   if (redirect) reason.redirect = redirect;
-  return Object.keys(reason).length ? reason : null;
+  if (!Object.keys(reason).length) return null;
+  // The sites it promotes, most linked first (for the admin statistics).
+  if (redirect) targets.set(redirect, Infinity);
+  reason.targets = [...targets].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([host]) => host);
+  return reason;
 }
 
 // The reason in a sentence, for the admin panel and the admin e-mail.

@@ -148,7 +148,9 @@ function niceAxis(value) {
   return { max: Math.ceil(value / step) * step, step };
 }
 
-function drawChart(chart, buckets, unit) {
+// `part` (optional) names a share of each column drawn in its own colour at
+// the bottom (e.g. spam among new sites); `tip(b)` the tooltip's main line.
+function drawChart(chart, buckets, unit, { part = null, tip: tipText = null, empty = 'stats.none', aria = 'stats.aria' } = {}) {
   const svg = $('svg', chart);
   const tip = $('.chart-tip', chart);
   const width = chart.clientWidth;
@@ -200,11 +202,17 @@ function drawChart(chart, buckets, unit) {
     const x = pad.left + band * i + (band - barW) / 2;
     const top = y(b.views);
     const h = pad.top + innerH - top;
-    const r = Math.min(4, barW / 2, h);
-    el('path', {
-      d: `M${x},${top + h} V${top + r} Q${x},${top} ${x + r},${top} H${x + barW - r} Q${x + barW},${top} ${x + barW},${top + r} V${top + h} Z`,
-      'data-i': i,
-    }, bars);
+    const column = (top, bottom, round) => {
+      const r = round ? Math.min(4, barW / 2, bottom - top) : 0;
+      return `M${x},${bottom} V${top + r} Q${x},${top} ${x + r},${top} H${x + barW - r} Q${x + barW},${top} ${x + barW},${top + r} V${bottom} Z`;
+    };
+    const base = top + h;
+    const share = part ? b[part] : 0;
+    if (!share) return el('path', { d: column(top, base, true), 'data-i': i }, bars);
+    // The share at the bottom, the rest above it after a 2px gap.
+    const split = y(share);
+    el('path', { d: column(split, base, share === b.views), 'data-i': i, class: 'part' }, bars);
+    if (share < b.views && split - 2 > top) el('path', { d: column(top, split - 2, true), 'data-i': i }, bars);
   });
 
   // Hover: the whole column slot is the hit target.
@@ -214,7 +222,7 @@ function drawChart(chart, buckets, unit) {
     const i = Number(e.target.dataset.i);
     if (Number.isNaN(i)) return;
     const b = buckets[i];
-    $('b', tip).textContent = t('stats.viewsCount', { n: b.views.toLocaleString(LANG) });
+    $('b', tip).textContent = tipText ? tipText(b) : t('stats.viewsCount', { n: b.views.toLocaleString(LANG) });
     $('span', tip).textContent = bucketLabel(b.t, unit);
     tip.hidden = false;
     // Beside the column, inside the plot, flipping to the left near the right edge.
@@ -231,8 +239,8 @@ function drawChart(chart, buckets, unit) {
 
   const total = buckets.reduce((sum, b) => sum + b.views, 0);
   $('.chart-empty', chart).hidden = total > 0;
-  $('.chart-empty', chart).textContent = t('stats.none');
-  chart.setAttribute('aria-label', t('stats.aria', { n: total.toLocaleString(LANG) }));
+  $('.chart-empty', chart).textContent = t(empty);
+  chart.setAttribute('aria-label', t(aria, { n: total.toLocaleString(LANG) }));
 }
 
 function compact(n) {
