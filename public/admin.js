@@ -108,7 +108,7 @@ function siteRow(site) {
   if (site.hidden) $('.site-name', tr).insertAdjacentHTML('beforeend', `<span class="chip hidden-chip" title="${t(site.hiddenAuto ? 'admin.hiddenAutoTip' : 'admin.hiddenTip')}">${t(site.hiddenAuto ? 'admin.hiddenAutoChip' : 'admin.hiddenChip')}</span>`);
   // What Claude and the rules say, for sites that are or were suspicious.
   const notes = [];
-  if (site.ai && (site.ai.verdict !== 'legit' || site.spam || site.hidden)) notes.push([`Claude: ${t(`admin.verdict.${site.ai.verdict}`)}. ${site.ai.reason || ''}`.trim(), 'ai-why']);
+  if (site.ai && (site.ai.verdict !== 'legit' || site.spam || site.hidden)) notes.push([`Claude: ${t(`admin.verdict.${site.ai.verdict}`)}${site.ai.categoryLabel ? ` (${site.ai.categoryLabel})` : ''}. ${site.ai.reason || ''}`.trim(), 'ai-why']);
   if (site.spam) notes.push([`${t('admin.rules')}: ${site.spamText}`, 'spam-why']);
   for (const [text, cls] of notes.reverse()) {
     const p = document.createElement('p');

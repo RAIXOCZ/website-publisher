@@ -63,11 +63,14 @@ if (process.env.TEST_ANTHROPIC_PORT) {
         const json = JSON.parse(body || '{}');
         seen.push({ path: req.url, headers: req.headers, body: json });
         const text = JSON.stringify(json.messages);
-        const answer = /casino/i.test(text)
-          ? { verdict: 'spam', reason: 'Stránka propaguje online kasino.', promoted: 'win.example' }
-          : /maybe/i.test(text)
-            ? { verdict: 'unsure', reason: 'Není jasné, k čemu web slouží.', promoted: '' }
-            : { verdict: 'legit', reason: 'Běžný osobní web.', promoted: '' };
+        // "nocategory": spam without one of the prepared reasons.
+        const answer = /nocategory/i.test(text)
+          ? { verdict: 'spam', category: 'none', reason: 'Divný web.', promoted: '' }
+          : /casino/i.test(text)
+            ? { verdict: 'spam', category: 'promotion', reason: 'Stránka propaguje online kasino.', promoted: 'win.example' }
+            : /maybe/i.test(text)
+              ? { verdict: 'unsure', category: 'none', reason: 'Není jasné, k čemu web slouží.', promoted: '' }
+              : { verdict: 'legit', category: 'none', reason: 'Běžný osobní web.', promoted: '' };
         res.end(JSON.stringify({
           id: 'msg_test', type: 'message', role: 'assistant', model: json.model,
           content: [{ type: 'text', text: JSON.stringify(answer) }],

@@ -661,7 +661,8 @@ const autoHideOn = () => /^\d{4}-\d{2}-\d{2}$/.test(config.AUTO_HIDE_FROM) && te
 // later finds fine (the owner fixed it) is shown again.
 function applyVerdict(before, after) {
   if (after.spam_ok || after.deleted_at) return;
-  if (after.ai_verdict === 'spam' && !after.hidden_at && autoHideOn()) {
+  const category = review.CATEGORIES[after.ai_category];
+  if (after.ai_verdict === 'spam' && category && !after.hidden_at && autoHideOn()) {
     setHidden(after, true, { auto: true });
     const owner = after.user_id ? accounts.userById(after.user_id) : null;
     if (owner && !owner.deleted_at) {
@@ -670,7 +671,8 @@ function applyVerdict(before, after) {
           to: owner.email, kind: 'measure', lang: 'cs',
           params: {
             measure: mail.measureText('cs', 'siteHidden', { name: after.name }),
-            reason: `Automatická kontrola vyhodnotila web jako spam, který podmínky zakazují (článek 4): ${after.ai_reason || ''}`.trim(),
+            // Always a prepared reason, never Claude's own words.
+            reason: `${category.cs} Takový obsah podmínky použití zakazují (článek 4).`,
             automation: mail.automationText('cs', 'auto'),
             contact: config.ABUSE_EMAIL, terms: `${config.PUBLIC_URL}/podminky`,
           },
@@ -714,11 +716,11 @@ async function reviewSite(site, { notify = false } = {}) {
         rules: fresh.spam ? spam.describe(JSON.parse(fresh.spam), 'en') : '',
       });
       run(
-        'UPDATE sites SET ai_verdict = ?, ai_reason = ?, ai_promoted = ?, ai_checked_at = ?, ai_tries = 0, ai_due = NULL WHERE id = ?',
-        result.verdict, result.reason, result.promoted || null, now(), site.id,
+        'UPDATE sites SET ai_verdict = ?, ai_category = ?, ai_reason = ?, ai_promoted = ?, ai_checked_at = ?, ai_tries = 0, ai_due = NULL WHERE id = ?',
+        result.verdict, result.category || null, result.reason, result.promoted || null, now(), site.id,
       );
       if (result.verdict !== 'legit' && fresh.ai_verdict !== result.verdict) {
-        accounts.audit('site.ai_flagged', { userId: fresh.user_id, siteId: fresh.id, siteName: fresh.name, detail: { verdict: result.verdict, reason: result.reason } });
+        accounts.audit('site.ai_flagged', { userId: fresh.user_id, siteId: fresh.id, siteName: fresh.name, detail: { verdict: result.verdict, category: result.category, reason: result.reason } });
       }
       applyVerdict(fresh, siteById(site.id));
       if (notify && !inReview(fresh) && inReview(siteById(site.id))) notifyAdmin(siteById(site.id), { changed: true });
@@ -833,7 +835,8 @@ function reviewNote(site, lang) {
   if (site.spam) lines.push(`${cs ? 'Pravidla: možný spam' : 'Rules: possible spam'} (${spam.describe(JSON.parse(site.spam), lang)})`);
   if (site.ai_verdict) {
     const verdict = { spam: cs ? 'spam' : 'spam', unsure: cs ? 'nejistý' : 'unsure', legit: cs ? 'v pořádku' : 'fine' }[site.ai_verdict];
-    lines.push(`Claude: ${verdict}. ${site.ai_reason || ''}`.trim());
+    const category = review.CATEGORIES[site.ai_category]?.label;
+    lines.push(`Claude: ${verdict}${category ? ` (${category})` : ''}. ${site.ai_reason || ''}`.trim());
   }
   if (site.hidden_auto) lines.push(cs ? 'Web jsme automaticky skryli před vyhledávači a vlastníkovi poslali odůvodnění.' : 'The site was hidden from search engines automatically and its owner got the reasons.');
   if (inReview(site)) lines.push(cs ? 'Čeká na kontrolu v administraci.' : 'Waiting for review in the admin panel.');
@@ -1062,7 +1065,9 @@ const adminSite = (row) => ({
   spamOk: Boolean(row.spam_ok),
   hidden: Boolean(row.hidden_at),
   hiddenAuto: Boolean(row.hidden_auto),
-  ai: row.ai_verdict ? { verdict: row.ai_verdict, reason: row.ai_reason, promoted: row.ai_promoted, checkedAt: row.ai_checked_at } : null,
+  ai: row.ai_verdict
+    ? { verdict: row.ai_verdict, category: row.ai_category, categoryLabel: review.CATEGORIES[row.ai_category]?.label || null, reason: row.ai_reason, promoted: row.ai_promoted, checkedAt: row.ai_checked_at }
+    : null,
   toReview: inReview(row),
 });
 
