@@ -1,6 +1,6 @@
 // @ts-check
 const { test, expect } = require('./test');
-const { rowAction, FIXTURES, ADMIN_EMAIL, HEADERS, unique, pick, signIn, signInAsAdmin, createAccount, publishViaApi, answerModal, lastMail } = require('./helpers');
+const { rowAction, FIXTURES, ADMIN_EMAIL, HEADERS, unique, pick, signIn, signInAsAdmin, createAccount, publishViaApi, answerModal, answerReason, lastMail } = require('./helpers');
 
 async function login(page) {
   await signInAsAdmin(page);
@@ -183,7 +183,7 @@ test('rename, edit and delete any site; deleted sites stay listed until purged',
 
   await page.goto('/admin');
   await rowAction(siteRow(page, renamed), 'delete');
-  await answerModal(page, true);
+  await answerReason(page);
   await expect(siteRow(page, renamed)).toBeHidden();
   expect((await request.get(`/${renamed}/`)).status()).toBe(404);
 
@@ -226,7 +226,7 @@ test('users: history with IPs, delete (unlink, keep data) and purge', async ({ p
   await page.locator('[role=tab][data-tab=users]').click();
 
   await rowAction(row, 'delete');
-  expect((await answerModal(page, true)).text).toContain('90 dní');
+  expect((await answerReason(page)).text).toContain('90 dní');
   await expect(userRow(page, email)).toBeHidden();
   expect((await request.get(`/${site}/`)).status()).toBe(404);
 
@@ -248,7 +248,7 @@ test('the admin can stop an account from adding and editing sites, and allow it 
   await page.locator('[role=tab][data-tab=users]').click();
   const row = userRow(page, email);
   await rowAction(row, 'block');
-  const shown = await answerModal(page, true);
+  const shown = await answerReason(page);
   expect(shown.title).toBe('Zakázat přidávání a úpravy?');
   await expect(row).toContainText('úpravy zakázány');
   await expect(page.locator('.toast')).toHaveText(`Úpravy zakázány: ${email}`);
@@ -283,13 +283,15 @@ test('a message written when deleting a site is e-mailed to its owner', async ({
   const { email, site } = await ownedSite(playwright);
   await login(page);
   await rowAction(siteRow(page, site), 'delete');
-  await expect(page.locator('#ui-dialog .ui-area')).toBeVisible();
-  await page.locator('#ui-dialog .ui-area').fill('Web posílá přes 1 TB dat denně.');
-  await page.locator('#ui-dialog [data-ui=ok]').click();
+  await answerReason(page, { cs: 'Web posílá přes 1 TB dat denně.', en: 'The site sends over 1 TB of data a day.' });
+  // Czech first, then the same in English.
   const mail = await lastMail(request, email, 'measure');
+  expect(mail.subject).toBe('Opatření k vašemu účtu freepages.dev / A measure concerning your freepages.dev account');
   expect(mail.text).toContain(`web ${site} byl smazán`);
-  expect(mail.text).toContain('Web posílá přes 1 TB dat denně.');
+  expect(mail.text).toContain('Odůvodnění:\nWeb posílá přes 1 TB dat denně.');
   expect(mail.text).toContain('ohradit');
+  expect(mail.text).toContain('Reasons:\nThe site sends over 1 TB of data a day.');
+  expect(mail.html).toContain('The site sends over 1 TB of data a day.');
 });
 
 test('IP whitelist can be edited', async ({ page }) => {

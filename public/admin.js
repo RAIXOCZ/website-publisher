@@ -87,7 +87,7 @@ function siteFlag(site) {
   const lines = [];
   if (ai) lines.push([`Claude: ${ai.reason || ''}`, 'ai-why']);
   if (site.spam) lines.push([`${t('admin.rules')}: ${site.spamText}`, 'spam-why']);
-  if (ai?.ownerReason && !site.hidden) lines.push([`${t('admin.ownerWouldGet')}: ${ai.ownerReason}`, 'owner-why']);
+  if (ai?.ownerReason && !site.hidden) lines.push([`${t('admin.ownerWouldGet')}: ${ai.ownerReason.cs}`, 'owner-why']);
   for (const [text, cls] of lines) {
     const p = document.createElement('p');
     p.className = cls;
@@ -203,16 +203,16 @@ $('#site-rows').addEventListener('click', async (e) => {
     } else if (el.dataset.action === 'delete') {
       const reason = await askReason(t('admin.deleteConfirm', { name, days: config.retentionDays }), Boolean(site.owner), { title: t('delete.title', { name }), ok: t('delete.ok') });
       if (reason === null) return;
-      await api(`/admin/sites/${site.id}/delete`, { method: 'POST', json: { reason } });
+      await api(`/admin/sites/${site.id}/delete`, { method: 'POST', json: reason });
       toast(t('admin.deleted', { name }));
     } else if (el.dataset.action === 'not-spam') {
       await api(`/admin/sites/${site.id}/not-spam`, { method: 'POST' });
       toast(t('admin.notSpamDone', { name }));
     } else if (el.dataset.action === 'hide') {
       // Claude's prepared reason is filled in; the admin can change it.
-      const reason = await askReason(t('admin.hideConfirm', { name }), Boolean(site.owner), { title: t('admin.hideTitle', { name }), ok: t('admin.hide'), input: site.ai?.ownerReason || '' });
+      const reason = await askReason(t('admin.hideConfirm', { name }), Boolean(site.owner), { title: t('admin.hideTitle', { name }), ok: t('admin.hide'), input: site.ai?.ownerReason });
       if (reason === null) return;
-      await api(`/admin/sites/${site.id}/hide`, { method: 'POST', json: { reason } });
+      await api(`/admin/sites/${site.id}/hide`, { method: 'POST', json: reason });
       toast(t('admin.hidden', { name }));
     } else if (el.dataset.action === 'edit') {
       location.href = `/?edit=${encodeURIComponent(name)}`;
@@ -241,14 +241,25 @@ $('#site-rows').addEventListener('click', async (e) => {
   }
 });
 
-// Confirms a measure; when the owner has an e-mail, an optional message
-// (the reasons) is sent to them. Resolves with the message, '' or null (cancelled).
-async function askReason(text, hasOwner, { title, ok, input = '' }) {
-  if (!hasOwner) return (await uiConfirm(text, { title, ok, danger: true })) ? '' : null;
-  return uiDialog({
-    title, ok, danger: true, multiline: true, optional: true, input,
-    text: `${text}\n\n${t('admin.reasonHelp')}`,
-    placeholder: t('admin.reasonPlaceholder'),
+// Confirms a measure; when the owner has an e-mail, optional reasons in
+// Czech and English are sent to them. Resolves with { reason, reasonEn }
+// (both may be empty) or null (cancelled). `input` prefills them ({ cs, en }).
+async function askReason(text, hasOwner, { title, ok, input = null }) {
+  if (!hasOwner) return (await uiConfirm(text, { title, ok, danger: true })) ? {} : null;
+  const dialog = $('#reason-dialog');
+  const form = $('#reason-form');
+  $('#reason-title').textContent = title;
+  $('#reason-text').textContent = text;
+  $('#reason-ok').textContent = ok;
+  form.reasonCs.value = input?.cs || '';
+  form.reasonEn.value = input?.en || '';
+  dialog.returnValue = '';
+  dialog.showModal();
+  form.reasonCs.focus();
+  return new Promise((resolve) => {
+    dialog.addEventListener('close', () => {
+      resolve(dialog.returnValue === 'ok' ? { reason: form.reasonCs.value.trim(), reasonEn: form.reasonEn.value.trim() } : null);
+    }, { once: true });
   });
 }
 
@@ -325,7 +336,7 @@ $('#report-rows').addEventListener('click', async (e) => {
       const { name, id } = report.site;
       const reason = await askReason(t('admin.deleteConfirm', { name, days: config.retentionDays }), Boolean(report.site.ownerId), { title: t('delete.title', { name }), ok: t('delete.ok') });
       if (reason === null) return;
-      await api(`/admin/sites/${id}/delete`, { method: 'POST', json: { reason } });
+      await api(`/admin/sites/${id}/delete`, { method: 'POST', json: reason });
       toast(t('admin.deleted', { name }));
     }
     await load();
@@ -404,14 +415,14 @@ $('#user-rows').addEventListener('click', async (e) => {
     }
     if (el.dataset.action === 'block' || el.dataset.action === 'unblock') {
       const blocked = el.dataset.action === 'block';
-      const reason = blocked ? await askReason(t('admin.blockConfirm', { email: label }), true, { title: t('admin.blockTitle'), ok: t('admin.block') }) : '';
+      const reason = blocked ? await askReason(t('admin.blockConfirm', { email: label }), true, { title: t('admin.blockTitle'), ok: t('admin.block') }) : {};
       if (reason === null) return;
-      await api(`/admin/users/${user.id}/block`, { method: 'POST', json: { blocked, reason } });
+      await api(`/admin/users/${user.id}/block`, { method: 'POST', json: { blocked, ...reason } });
       toast(t(blocked ? 'admin.blocked' : 'admin.unblocked', { email: label }));
     } else if (el.dataset.action === 'delete') {
       const reason = await askReason(t('admin.deleteUserConfirm', { email: label, days: config.retentionDays }), true, { title: t('admin.deleteUserTitle', { email: label }), ok: t('delete.ok') });
       if (reason === null) return;
-      await api(`/admin/users/${user.id}/delete`, { method: 'POST', json: { reason } });
+      await api(`/admin/users/${user.id}/delete`, { method: 'POST', json: reason });
       toast(t('admin.userDeleted', { email: label }));
     } else if (el.dataset.action === 'purge') {
       if (!(await uiConfirm(t('admin.purgeUserConfirm'), { title: t('admin.purgeTitle', { name: label }), ok: t('admin.purge'), danger: true }))) return;
@@ -863,8 +874,8 @@ announceForm.addEventListener('input', debounce(checkAnnounce, 150));
 $('#announce-preview').addEventListener('click', async () => {
   const tab = window.open('', '_blank');
   try {
-    const { html } = await api('/admin/announcements/preview', { method: 'POST', json: announceInput() });
-    if (tab) tab.location.href = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+    const { url } = await api('/admin/announcements/preview', { method: 'POST', json: announceInput() });
+    if (tab) tab.location.href = url;
   } catch (err) {
     tab?.close();
     uiError(err);

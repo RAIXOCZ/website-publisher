@@ -268,8 +268,8 @@ setInterval(() => {
   for (const [key, times] of sentMail) if (!times.some((t) => t > cutoff)) sentMail.delete(key);
 }, 60_000).unref();
 
-async function sendMail(req, { to, kind, params, userId = null }) {
-  await mail.send({ to, kind, params, lang: langOf(req) });
+async function sendMail(req, { to, kind, params, paramsEn = null, lang = null, userId = null }) {
+  await mail.send({ to, kind, params, paramsEn, lang: lang || langOf(req) });
   accounts.audit('email.sent', { userId, ip: ipOf(req), detail: { to, kind } });
 }
 
@@ -719,19 +719,18 @@ admin.get('/sites/:id/audit', (req, res) => {
 });
 // Whether the rules or Claude pointed the site out (for the statement of reasons).
 const flaggedByChecks = (site) => Boolean(site.spam || ['spam', 'unsure'].includes(site.ai_verdict));
-// Tells the owner about a measure taken by the admin, with the reasons the
-// admin wrote (only when there are some).
+// The statement of reasons the admin wrote, Czech and English (either may be empty).
+const reasonOf = (req) => ({
+  cs: String(req.body?.reason || '').trim().slice(0, 4000),
+  en: String(req.body?.reasonEn || '').trim().slice(0, 4000),
+});
+// Tells the owner about a measure taken by the admin, in Czech and English,
+// with the reasons the admin wrote (only when there are some).
 async function notifyMeasure(req, user, measure, params = {}) {
-  const reason = String(req.body?.reason || '').trim().slice(0, 4000);
-  if (!reason || !user || user.deleted_at && measure !== 'accountDeleted') return;
-  await sendMail(req, {
-    to: user.email, kind: 'measure', userId: user.id,
-    params: {
-      measure: mail.measureText(langOf(req), measure, params),
-      automation: mail.automationText(langOf(req), Boolean(params.automated)),
-      reason, contact: config.ABUSE_EMAIL, terms: `${config.PUBLIC_URL}/podminky`,
-    },
-  });
+  const reason = reasonOf(req);
+  if (!(reason.cs || reason.en) || !user || user.deleted_at && measure !== 'accountDeleted') return;
+  const { automated, ...rest } = params;
+  await sendMail(req, { to: user.email, kind: 'measure', userId: user.id, ...mail.measureParams({ measure, params: rest, automated: Boolean(automated), reason }) });
 }
 
 // The files of a site (also a deleted one, from the trash), for browsing them.
@@ -850,12 +849,32 @@ const announceFail = (req, res, err) => {
   if (!(err instanceof announce.AnnounceError)) throw err;
   return res.status(err.code === 'announceSentBefore' ? 409 : 400).json({ error: t(langOf(req), err.code), code: err.code, ...err.details });
 };
+// The preview opens in a new tab as the e-mail itself. It is kept for a few
+// minutes under a random id, and served with its own policy: the admin
+// page's one would block the e-mail's inline styles and embedded font.
+const previews = new Map();
 admin.post('/announcements/preview', (req, res) => {
   try {
-    res.json(announce.preview(req.body || {}));
+    const rendered = announce.preview(req.body || {});
+    const now = Date.now();
+    for (const [key, p] of previews) if (p.expires < now) previews.delete(key);
+    const id = crypto.randomBytes(12).toString('hex');
+    previews.set(id, { html: rendered.html, expires: now + 10 * 60 * 1000 });
+    res.json({ ...rendered, url: `/api/admin/announcements/preview/${id}` });
   } catch (err) {
     announceFail(req, res, err);
   }
+});
+admin.get('/announcements/preview/:id', (req, res) => {
+  const preview = previews.get(req.params.id);
+  if (!preview || preview.expires < Date.now()) return fail(req, res, 404, 'notFound');
+  res.set({
+    'Content-Security-Policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:",
+    'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': 'no-store',
+    'Content-Type': 'text/html; charset=utf-8',
+  });
+  res.send(preview.html);
 });
 admin.post('/announcements', (req, res) => {
   try {
@@ -944,7 +963,7 @@ admin.post('/reports/:id/take-down', async (req, res) => {
   if (owner && !owner.deleted_at) {
     await sendMail(req, {
       to: owner.email, kind: 'measure', userId: owner.id,
-      params: { measure: mail.measureText('cs', 'siteDeleted', { name: site.name }), automation: mail.automationText('cs', false), reason: reasonCs, contact: config.ABUSE_EMAIL, terms: `${config.PUBLIC_URL}/podminky` },
+      ...mail.measureParams({ measure: 'siteDeleted', params: { name: site.name }, reason: { cs: reasonCs, en: reasonEn } }),
     });
   }
   const closed = report.status === 'open' ? reports.close(report, `Web ${site.name} jsme smazali. Důvod: ${reasonCs}`) : report;

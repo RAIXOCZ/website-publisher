@@ -203,6 +203,20 @@
         </div>
       </div>
 
+      <dialog class="dialog glass takedown-dialog" id="reason-dialog" aria-labelledby="reason-title">
+        <form method="dialog" id="reason-form">
+          <h2 id="reason-title"></h2>
+          <p class="muted" id="reason-text"></p>
+          <p class="muted small" data-i18n="admin.reasonHelp">Odůvodnění pro uživatele (nepovinné): pokud ho vyplníte, pošleme mu e-mail s opatřením, tímto odůvodněním a možností se ohradit, česky i anglicky.</p>
+          <label class="labeled"><span data-i18n="admin.reasonCs">Odůvodnění česky</span><textarea name="reasonCs" rows="3" maxlength="4000" data-i18n-placeholder="admin.reasonPlaceholder" placeholder="Například: web zatěžuje službu nad rámec limitů"></textarea></label>
+          <label class="labeled"><span data-i18n="admin.reasonEn">Odůvodnění anglicky (nepovinné, jinak se použije české)</span><textarea name="reasonEn" rows="3" maxlength="4000" data-i18n-placeholder="admin.reasonPlaceholderEn" placeholder="For example: the site loads the service beyond the limits"></textarea></label>
+          <div class="dialog-actions">
+            <button class="btn" value="cancel" formnovalidate data-i18n="cancel">Zrušit</button>
+            <button class="btn btn-danger-solid" value="ok" id="reason-ok"></button>
+          </div>
+        </form>
+      </dialog>
+
       <dialog class="dialog glass takedown-dialog" id="takedown-dialog" aria-labelledby="takedown-title">
         <form method="dialog" id="takedown-form">
           <h2 id="takedown-title"></h2>

@@ -653,12 +653,9 @@ function setHidden(site, hidden, { ip, auto = false }) {
   accounts.audit(hidden ? 'site.hidden' : 'site.unhidden', { userId: site.user_id, siteId: site.id, siteName: site.name, ip, detail: auto ? { auto: true } : undefined });
 }
 
-// The statement of reasons for a site Claude calls spam: always a prepared
-// text, never Claude's own words. Null when there is none.
-const preparedReason = (row) => {
-  const category = row.ai_verdict === 'spam' && review.CATEGORIES[row.ai_category];
-  return category ? `${category.cs} Takový obsah podmínky použití zakazují (článek 4).` : null;
-};
+// The statement of reasons for a site Claude calls spam, { cs, en }: only
+// the name of the category, never Claude's own words. Null when there is none.
+const preparedReason = (row) => (row.ai_verdict === 'spam' ? review.ownerReason(row.ai_category) : null);
 // What would happen automatically: 'hide' for spam with a prepared reason,
 // 'review' for the rest that is suspicious. Before AUTO_HIDE_FROM, the admin
 // sees this as Claude's suggestion and acts on it by hand.
@@ -678,15 +675,7 @@ function applyVerdict(before, after) {
     const owner = after.user_id ? accounts.userById(after.user_id) : null;
     if (owner && !owner.deleted_at) {
       mail
-        .send({
-          to: owner.email, kind: 'measure', lang: 'cs',
-          params: {
-            measure: mail.measureText('cs', 'siteHidden', { name: after.name }),
-            reason,
-            automation: mail.automationText('cs', 'auto'),
-            contact: config.ABUSE_EMAIL, terms: `${config.PUBLIC_URL}/podminky`,
-          },
-        })
+        .send({ to: owner.email, kind: 'measure', ...mail.measureParams({ measure: 'siteHidden', params: { name: after.name }, automated: 'auto', reason }) })
         .catch((err) => console.error('measure e-mail failed:', err.message));
       accounts.audit('email.sent', { userId: owner.id, detail: { to: owner.email, kind: 'measure' } });
     }
@@ -879,8 +868,8 @@ function reviewNote(site, lang) {
     const [y, m, d] = config.AUTO_HIDE_FROM.split('-').map(Number);
     const from = cs ? (y ? `od ${d}. ${m}. ${y} se to stane automaticky` : 'automaticky se to nestane') : y ? `automatic from ${config.AUTO_HIDE_FROM}` : 'not done automatically';
     lines.push(cs
-      ? `Návrh: skrýt před vyhledávači (${from}). Vlastník by dostal odůvodnění: ${preparedReason(site)}`
-      : `Suggestion: hide from search engines (${from}). The owner would get the reasons: ${preparedReason(site)}`);
+      ? `Návrh: skrýt před vyhledávači (${from}). Vlastník by dostal odůvodnění: ${preparedReason(site).cs}`
+      : `Suggestion: hide from search engines (${from}). The owner would get the reasons: ${preparedReason(site).en}`);
   }
   if (site.hidden_auto) lines.push(cs ? 'Web jsme automaticky skryli před vyhledávači a vlastníkovi poslali odůvodnění.' : 'The site was hidden from search engines automatically and its owner got the reasons.');
   if (inReview(site)) lines.push(cs ? 'Čeká na kontrolu v administraci.' : 'Waiting for review in the admin panel.');

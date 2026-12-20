@@ -168,11 +168,34 @@ async function answerModal(page, answer = true) {
   return shown;
 }
 
+/**
+ * Answers the admin's reasons dialog for a measure (#reason-dialog): fills
+ * in the Czech and English reasons when given and confirms, or cancels with
+ * false. Returns what it showed.
+ */
+async function answerReason(page, { cs, en } = {}, ok = true) {
+  const dialog = page.locator('#reason-dialog');
+  await expect(dialog).toBeVisible();
+  const form = dialog.locator('form');
+  const shown = {
+    title: await dialog.locator('#reason-title').textContent(),
+    text: await dialog.locator('#reason-text').textContent(),
+    cs: await form.locator('[name=reasonCs]').inputValue(),
+    en: await form.locator('[name=reasonEn]').inputValue(),
+  };
+  if (cs !== undefined) await form.locator('[name=reasonCs]').fill(cs);
+  if (en !== undefined) await form.locator('[name=reasonEn]').fill(en);
+  await dialog.locator(ok ? '#reason-ok' : 'button[value=cancel]').click();
+  await expect(dialog).toBeHidden();
+  return shown;
+}
+
 async function clipboard(page) {
   return page.evaluate(() => navigator.clipboard.readText());
 }
 
 module.exports = {
+  answerReason,
   rowAction,
   choose,
   FIXTURES,

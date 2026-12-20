@@ -324,11 +324,12 @@ function htmlEmail(lang, parts, preheader) {
 </body></html>`;
 }
 
-function render(lang, kind, params) {
+// One language of an e-mail.
+function parts(lang, kind, params) {
   const all = TEMPLATES[lang] || TEMPLATES.cs;
   const tpl = all[kind];
   const fill = (s) => s.replace(/\{(\w+)\}/g, (_, k) => String(params[k] ?? ''));
-  const parts = {
+  return {
     subject: fill(tpl.subject),
     title: fill(tpl.title),
     greeting: all.greeting,
@@ -340,22 +341,56 @@ function render(lang, kind, params) {
     quote: tpl.quote && String(params[tpl.quote.param] ?? '').trim() ? { label: tpl.quote.label, text: String(params[tpl.quote.param]) } : null,
     footer: all.footer,
   };
-  const text = [
-    parts.greeting,
-    ...parts.body,
-    ...(parts.quote ? [`${parts.quote.label}:\n${parts.quote.text}`] : []),
-    ...(parts.button ? [`${parts.button}: ${parts.href}`] : []),
-    ...parts.after,
-    `freepages.dev, ${config.PUBLIC_URL}`,
-  ].join('\n\n');
-  return { subject: parts.subject, text, html: htmlEmail(lang === 'en' ? 'en' : 'cs', parts, parts.body[0]) };
 }
 
-async function send({ to, lang = 'cs', kind, params = {} }) {
-  const message = { to, kind, lang, ...render(lang, kind, params) };
+/**
+ * The e-mail `kind` in `lang`. With `paramsEn`, the English version follows
+ * the Czech one in the same e-mail (measures, which must be understood
+ * whatever language the owner uses).
+ */
+function render(lang, kind, params, paramsEn = null) {
+  const first = parts(paramsEn ? 'cs' : lang, kind, params);
+  const en = paramsEn && parts('en', kind, paramsEn);
+  if (en) {
+    first.subject = `${first.subject} / ${en.subject}`;
+    first.second = { title: en.title, body: en.body, quote: en.quote, after: [...(en.button ? [`${en.button}: ${en.href}`] : []), ...en.after] };
+  }
+  const block = (x) => [...x.body, ...(x.quote ? [`${x.quote.label}:\n${x.quote.text}`] : [])];
+  const text = [
+    first.greeting,
+    ...block(first),
+    ...(first.button ? [`${first.button}: ${first.href}`] : []),
+    ...first.after,
+    ...(en ? [`--- ${en.title} ---`, ...block(en), ...first.second.after] : []),
+    `freepages.dev, ${config.PUBLIC_URL}`,
+  ].join('\n\n');
+  return { subject: first.subject, text, html: htmlEmail(lang === 'en' && !en ? 'en' : 'cs', first, first.body[0]) };
+}
+
+/**
+ * The parameters of a measure e-mail (kind 'measure'), Czech and English:
+ * `measure` is a key of MEASURES, `automated` as in automationText and
+ * `reason` the statement of reasons, { cs, en } (either may be empty: the
+ * other one stands in for it).
+ */
+function measureParams({ measure, params = {}, automated = false, reason }) {
+  const cs = String(reason?.cs || '').trim() || String(reason?.en || '').trim();
+  const en = String(reason?.en || '').trim() || cs;
+  const one = (lang, text) => ({
+    measure: measureText(lang, measure, params),
+    automation: automationText(lang, automated),
+    reason: text,
+    contact: config.ABUSE_EMAIL,
+    terms: `${config.PUBLIC_URL}/${lang === 'en' ? 'terms' : 'podminky'}`,
+  });
+  return { lang: 'cs', params: one('cs', cs), paramsEn: one('en', en) };
+}
+
+async function send({ to, lang = 'cs', kind, params = {}, paramsEn = null }) {
+  const message = { to, kind, lang, ...render(lang, kind, params, paramsEn) };
   if (!config.RESEND_API_KEY) {
     if (config.MAIL_DEV_OUTBOX) {
-      outbox.push({ ...message, params, at: new Date().toISOString() });
+      outbox.push({ ...message, params, paramsEn, at: new Date().toISOString() });
     } else if (config.SECURE_COOKIE) {
       // Production without e-mail: never put addresses or working links in the log.
       console.error(`[mail] RESEND_API_KEY is not set, a "${kind}" e-mail was not sent`);
@@ -468,4 +503,4 @@ async function sendBatch(messages, { key } = {}) {
   return Array.isArray(body.errors) ? body.errors : [];
 }
 
-module.exports = { automationText, send, sendBatch, renderAnnouncement, outbox, measureText, render };
+module.exports = { automationText, measureParams, send, sendBatch, renderAnnouncement, outbox, measureText, render };

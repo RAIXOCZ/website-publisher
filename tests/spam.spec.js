@@ -1,7 +1,7 @@
 // @ts-check
 const { test, expect } = require('./test');
 const { request: playwrightRequest } = require('@playwright/test');
-const { unique, publishViaApi, signInAsAdmin, signInByEmail, rowAction, ADMIN_EMAIL, HEADERS } = require('./helpers');
+const { unique, publishViaApi, signInAsAdmin, signInByEmail, rowAction, answerReason, ADMIN_EMAIL, HEADERS } = require('./helpers');
 
 // The admin's view of a site (signed in once per server): whether it waits
 // for review, what Claude said, whether it is hidden.
@@ -279,7 +279,8 @@ test.describe('Claude reviews new sites', () => {
     const measure = (await outbox()).find((m) => m.to === owner && m.kind === 'measure' && m.text.includes(casino));
     expect(measure.text).toContain('skryli před vyhledávači');
     // A prepared reason, never what Claude wrote.
-    expect(measure.text).toContain('Web slouží hlavně k reklamě na jinou službu, například hazardní hry, půjčky, léky nebo kryptoměny. Takový obsah podmínky použití zakazují (článek 4).');
+    expect(measure.text).toContain('Odůvodnění:\nReklama na jinou službu');
+    expect(measure.text).toContain('Reasons:\nAdvertising for another service');
     expect(measure.text).not.toContain('Stránka propaguje online kasino.');
     expect(measure.text).toContain('Opatření přijala automatická kontrola (model umělé inteligence) bez účasti člověka. Pokud se ohradíte, posoudí ho člověk.');
 
@@ -375,8 +376,8 @@ test.describe('Claude reviews new sites', () => {
     await row.locator('.flag-more').click();
     await expect(row.locator('.ai-why')).toHaveText('Claude: Není jasné, k čemu web slouží.');
     await row.locator('[data-action=hide]').click();
-    await page.locator('#ui-dialog .ui-area').fill('Web slouží jen k propagaci kasina.');
-    await page.locator('#ui-dialog [data-ui=ok]').click();
+    // Nothing prepared for an unsure verdict: the admin writes the reasons.
+    expect(await answerReason(page, { cs: 'Web slouží jen k propagaci kasina.' })).toMatchObject({ cs: '', en: '' });
     await expect(page.locator('.toast')).toContainText(`Web ${name} je skrytý před vyhledávači.`);
     await expect(row).toHaveCount(0);
     expect((await api.get(`/${name}/`)).headers()['x-robots-tag']).toBe('noindex, nofollow');
@@ -388,6 +389,8 @@ test.describe('Claude reviews new sites', () => {
     const measure = messages.findLast((m) => m.to === owner && m.kind === 'measure');
     expect(measure.text).toContain('skryli před vyhledávači');
     expect(measure.text).toContain('Web slouží jen k propagaci kasina.');
+    // No English reasons written: the Czech ones stand in.
+    expect(measure.text).toContain('Reasons:\nWeb slouží jen k propagaci kasina.');
     // The statement of reasons says that automated checks pointed the site out.
     expect(measure.text).toContain('Na web upozornila automatická kontrola (pravidla a model umělé inteligence), o opatření ale rozhodl člověk.');
 

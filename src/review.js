@@ -94,46 +94,22 @@ async function siteText(dir) {
   return { text: parts.join('\n\n'), cut };
 }
 
-/* What a spam verdict is about. The site's owner only ever sees one of these
-   prepared reasons (in the statement of reasons), never what Claude wrote;
-   each matches a point of section 4 of the terms. `label` is for the admin. */
+/* What a spam verdict is about. The site's owner never sees what Claude
+   wrote: the statement of reasons is only the name of the category, in
+   both languages, and the admin can rewrite it before sending. */
 const CATEGORIES = {
-  link_spam: {
-    label: 'Odkazový spam',
-    cs: 'Web slouží hlavně k odkazování na jiné weby, aby se zlepšilo jejich postavení ve vyhledávačích.',
-    en: 'The site mainly exists to link to other sites to improve their position in search engines.',
-  },
-  doorway: {
-    label: 'Vstupní stránky pro jiný web',
-    cs: 'Web tvoří hlavně stránky, jejichž účelem je přivádět návštěvníky nebo hodnocení ve vyhledávačích na jiný web.',
-    en: 'The site mainly consists of pages meant to send visitors or search ranking to another site.',
-  },
-  mirror: {
-    label: 'Kopie jiného webu',
-    cs: 'Web je kopií webu provozovaného jinde a slouží k jeho propagaci.',
-    en: 'The site is a copy of a site run elsewhere and serves to promote it.',
-  },
-  promotion: {
-    label: 'Reklama na jinou službu',
-    cs: 'Web slouží hlavně k reklamě na jinou službu, například hazardní hry, půjčky, léky nebo kryptoměny.',
-    en: 'The site mainly advertises another service, for example gambling, loans, medicines or cryptocurrencies.',
-  },
-  scam: {
-    label: 'Podvod',
-    cs: 'Web obsahuje podvod nebo klamavou nabídku.',
-    en: 'The site contains a scam or a deceptive offer.',
-  },
-  phishing: {
-    label: 'Phishing',
-    cs: 'Web se vydává za jinou osobu, firmu nebo službu, aby získal hesla, platební nebo jiné údaje.',
-    en: 'The site impersonates another person, company or service to obtain passwords, payment or other details.',
-  },
-  malware: {
-    label: 'Škodlivý software',
-    cs: 'Web nabízí ke stažení škodlivý software nebo obsahuje škodlivý kód.',
-    en: 'The site offers malicious software for download or contains malicious code.',
-  },
+  link_spam: { label: 'Odkazový spam', en: 'Link spam' },
+  doorway: { label: 'Vstupní stránky pro jiný web', en: 'Doorway pages for another site' },
+  mirror: { label: 'Kopie jiného webu', en: 'Copy of another site' },
+  promotion: { label: 'Reklama na jinou službu', en: 'Advertising for another service' },
+  scam: { label: 'Podvod', en: 'Scam' },
+  phishing: { label: 'Phishing', en: 'Phishing' },
+  malware: { label: 'Škodlivý software', en: 'Malicious software' },
 };
+
+/** The statement of reasons for a category, in both languages. */
+const ownerReason = (category) =>
+  CATEGORIES[category] ? { cs: CATEGORIES[category].label, en: CATEGORIES[category].en } : null;
 
 const SYSTEM = `You review websites published on freepages.dev, a free host for static websites (each site gets a subdomain such as name.freepages.dev). Anyone can publish without payment, which attracts spam. A "spam" verdict hides the site from search engines right away (it stays online) and the operator then reviews it; "unsure" only puts it on the operator's review list.
 
@@ -211,4 +187,4 @@ async function review(dir, info) {
   };
 }
 
-module.exports = { CATEGORIES, enabled, review, siteText };
+module.exports = { CATEGORIES, ownerReason, enabled, review, siteText };

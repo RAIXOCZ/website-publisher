@@ -150,3 +150,23 @@ test('every real terms version has its page, matching date and changes in both l
     expect(v.changes.en.length, v.effective).toBe(v.changes.cs.length);
   }
 });
+
+test('the e-mail preview opens as the e-mail itself, with its styles', async ({ page, context }) => {
+  await signInAsAdmin(page);
+  await page.goto('/admin#announce');
+  await page.locator('[data-tab=announce]').click();
+  await page.locator('#announce-kind [data-kind=notice]').click();
+  await page.locator('[name=subjectCs]').fill('Údržba');
+  await page.locator('[name=subjectEn]').fill('Maintenance');
+  await page.locator('[name=textCs]').fill('V sobotu nepojedeme.');
+  await page.locator('[name=textEn]').fill('Down on Saturday.');
+  const [tab] = await Promise.all([context.waitForEvent('page'), page.locator('#announce-preview').click()]);
+  await tab.waitForLoadState();
+  await expect(tab.locator('h1')).toHaveText('Údržba');
+  // The inline styles apply (the admin page's policy would block them).
+  expect(await tab.locator('h1').evaluate((el) => getComputedStyle(el).fontWeight)).toBe('700');
+  await expect(tab.locator('h2')).toHaveText('Maintenance');
+  // Only the admin gets the preview.
+  const url = tab.url();
+  expect((await (await context.browser().newContext()).request.get(url)).status()).toBe(404);
+});
