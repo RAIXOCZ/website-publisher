@@ -726,14 +726,15 @@ async function reviewSite(site, { notify = false } = {}) {
         rules: fresh.spam ? spam.describe(JSON.parse(fresh.spam), 'en') : '',
       });
       run(
-        'UPDATE sites SET ai_verdict = ?, ai_category = ?, ai_reason = ?, ai_promoted = ?, ai_checked_at = ?, ai_tries = 0, ai_due = NULL WHERE id = ?',
+        'UPDATE sites SET ai_verdict = ?, ai_category = ?, ai_reason = ?, ai_promoted = ?, ai_checked_at = ?, ai_tries = 0, ai_due = NULL, ai_quiet = 0 WHERE id = ?',
         result.verdict, result.category || null, result.reason, result.promoted || null, now(), site.id,
       );
       if (result.verdict !== 'legit' && fresh.ai_verdict !== result.verdict) {
         accounts.audit('site.ai_flagged', { userId: fresh.user_id, siteId: fresh.id, siteName: fresh.name, detail: { verdict: result.verdict, category: result.category, reason: result.reason } });
       }
       applyVerdict(fresh, siteById(site.id));
-      if (notify && !inReview(fresh) && inReview(siteById(site.id))) notifyAdmin(siteById(site.id), { changed: true });
+      // Sites checked all at once (reviewAll) do not send an e-mail each.
+      if (notify && !fresh.ai_quiet && !inReview(fresh) && inReview(siteById(site.id))) notifyAdmin(siteById(site.id), { changed: true });
     } catch (err) {
       const tries = (fresh.ai_tries || 0) + 1;
       console.error('review failed:', fresh.name, err.message);
@@ -746,6 +747,30 @@ async function reviewSite(site, { notify = false } = {}) {
   } finally {
     reviewing.delete(site.id);
   }
+}
+
+// The admin asks Claude to check every live site it has not checked yet
+// (the admin's own aside). They wait in the queue like any other and are
+// reviewed one at a time, without an e-mail each. Returns how many.
+function reviewAll() {
+  if (!review.enabled()) return 0;
+  const { changes } = run(
+    `UPDATE sites SET ai_due = ?, ai_quiet = 1, ai_tries = 0
+     WHERE deleted_at IS NULL AND ai_verdict IS NULL AND ai_due IS NULL
+       AND (user_id IS NULL OR user_id NOT IN (SELECT id FROM users WHERE is_admin = 1))`,
+    now(),
+  );
+  reviewDue();
+  return Number(changes);
+}
+
+// How far Claude got: live sites checked, not checked yet, and waiting in the queue.
+function claudeStatus() {
+  const row = one(
+    `SELECT SUM(ai_verdict IS NOT NULL) AS checked, SUM(ai_verdict IS NULL AND ai_due IS NULL) AS unchecked, SUM(ai_due IS NOT NULL) AS queued
+     FROM sites WHERE deleted_at IS NULL AND (user_id IS NULL OR user_id NOT IN (SELECT id FROM users WHERE is_admin = 1))`,
+  );
+  return { enabled: review.enabled(), checked: row.checked || 0, unchecked: row.unchecked || 0, queued: row.queued || 0 };
 }
 
 // Reviews the sites that are due, one at a time.
@@ -829,6 +854,7 @@ function spamStats(days = 30) {
   return {
     days,
     now: countReview(),
+    claude: claudeStatus(),
     totals: { sites: totals.sites, spam: totals.spam ?? 0 },
     buckets,
     channels,
@@ -1194,6 +1220,7 @@ module.exports = {
   reviewDue,
   queueReview,
   TO_REVIEW,
+  reviewAll,
   reviewNote,
   spamStats,
   countReview,

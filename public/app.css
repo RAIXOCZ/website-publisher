@@ -1165,3 +1165,5 @@ textarea:focus { border-color: var(--teal-2); box-shadow: 0 0 0 4px var(--ring);
 .terms-dialog li + li { margin-top: 8px; }
 .terms-version { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
 .announce-history { margin: 32px 0 8px; padding-top: 24px; border-top: 1px solid var(--glass-line); }
+.claude-status { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 0 0 16px; margin: 0 0 16px; border-bottom: 1px solid var(--glass-line); }
+.claude-status p { margin: 0; color: var(--muted); }

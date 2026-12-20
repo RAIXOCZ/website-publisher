@@ -799,6 +799,13 @@ admin.get('/spam', (req, res) => {
   const days = [7, 30, 90].includes(Number(req.query.days)) ? Number(req.query.days) : 30;
   res.json(sites.spamStats(days));
 });
+// Claude checks every live site it has not checked yet, in the background.
+admin.post('/review-all', (req, res) => {
+  if (!review.enabled()) return fail(req, res, 400, 'reviewOff');
+  const queued = sites.reviewAll();
+  accounts.audit('admin.review_all', { ip: ipOf(req), detail: { queued } });
+  res.json({ queued });
+});
 // A site on the review list is fine: off the list, shown to search engines.
 admin.post('/sites/:id/not-spam', (req, res) => {
   const site = adminSite(req, res);

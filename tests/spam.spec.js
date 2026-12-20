@@ -317,6 +317,27 @@ test.describe('Claude reviews new sites', () => {
     await api.dispose();
   });
 
+  test('the Spam tab shows how many sites Claude checked and can check the rest', async ({ page }) => {
+    await signInAsAdmin(page, BASE);
+    const stats = await (await page.request.get(`${BASE}/api/admin/spam`)).json();
+    expect(stats.claude).toMatchObject({ enabled: true });
+    expect(typeof stats.claude.unchecked).toBe('number');
+    // Sites here are checked when published, so nothing is left to queue.
+    const res = await page.request.post(`${BASE}/api/admin/review-all`, { headers: HEADERS });
+    expect(res.status()).toBe(200);
+    expect(typeof (await res.json()).queued).toBe('number');
+    await page.goto(`${BASE}/admin`);
+    await page.locator('[data-tab="spam"]').click();
+    await expect(page.locator('#claude-status p')).toContainText('Claude');
+    // Without an API key the line is not there.
+    await signInAsAdmin(page);
+    await page.goto('/admin');
+    await page.locator('[data-tab="spam"]').click();
+    await expect(page.locator('#spam-stats .stat-value').first()).toBeVisible();
+    await expect(page.locator('#claude-status')).toBeHidden();
+    expect((await page.request.post('/api/admin/review-all', { headers: HEADERS })).status()).toBe(400);
+  });
+
   test('a site the check hid waits for the admin, who keeps it hidden', async ({ page }) => {
     const api = await playwrightRequest.newContext({ baseURL: BASE });
     const name = unique('ckeep');

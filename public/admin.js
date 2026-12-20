@@ -656,6 +656,34 @@ function statRows(list, rows, { onClick = null } = {}) {
   );
 }
 
+// How many sites Claude has checked, and a button to check the rest. While
+// it works through them, the numbers refresh every few seconds.
+let claudePoll = null;
+function showClaudeStatus(c) {
+  const box = $('#claude-status');
+  box.hidden = !c?.enabled;
+  if (!c?.enabled) return;
+  $('p', box).textContent = c.queued
+    ? t('spam.claudeRunning', { queued: c.queued.toLocaleString(LANG), checked: c.checked.toLocaleString(LANG) })
+    : t(c.unchecked ? 'spam.claudeChecked' : 'spam.claudeAll', { checked: c.checked.toLocaleString(LANG), unchecked: c.unchecked.toLocaleString(LANG) });
+  $('#review-all').hidden = !c.unchecked || Boolean(c.queued);
+  $('#review-all').textContent = t('spam.claudeCheckAll', { n: c.unchecked.toLocaleString(LANG) });
+  clearTimeout(claudePoll);
+  if (c.queued) claudePoll = setTimeout(() => { if (!$('[data-panel=spam]').hidden) loadSpam(); }, 5000);
+}
+
+$('#review-all').addEventListener('click', async () => {
+  const n = (spamState.data?.claude?.unchecked || 0).toLocaleString(LANG);
+  if (!(await uiConfirm(t('spam.claudeConfirm', { n }), { title: t('spam.claudeCheckAll', { n }), ok: t('spam.claudeStart') }))) return;
+  try {
+    const { queued } = await api('/admin/review-all', { method: 'POST' });
+    toast(t('spam.claudeStarted', { n: queued.toLocaleString(LANG) }));
+    await loadSpam();
+  } catch (err) {
+    uiError(err);
+  }
+});
+
 async function loadSpam() {
   const root = $('#spam-stats');
   root.classList.add('loading');
@@ -671,6 +699,7 @@ async function loadSpam() {
   $('[data-stat=sites]', root).textContent = d.totals.sites.toLocaleString(LANG);
   $('[data-stat=spam]', root).textContent = `${d.totals.spam.toLocaleString(LANG)} (${percent(d.totals.spam, d.totals.sites)})`;
   drawSpamChart();
+  showClaudeStatus(d.claude);
 
   statRows($('#spam-channels'), d.channels.map((c) => ({
     label: t(`spam.via.${c.via}`) === `spam.via.${c.via}` ? c.via : t(`spam.via.${c.via}`),
