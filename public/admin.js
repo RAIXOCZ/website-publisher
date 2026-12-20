@@ -110,6 +110,8 @@ function siteRow(site) {
   const notes = [];
   if (site.ai && (site.ai.verdict !== 'legit' || site.spam || site.hidden)) notes.push([`Claude: ${t(`admin.verdict.${site.ai.verdict}`)}${site.ai.categoryLabel ? ` (${site.ai.categoryLabel})` : ''}. ${site.ai.reason || ''}`.trim(), 'ai-why']);
   if (site.spam) notes.push([`${t('admin.rules')}: ${site.spamText}`, 'spam-why']);
+  // Claude's suggestion, while the admin still hides spam by hand.
+  if (site.toReview && !site.hidden && site.ai?.suggest === 'hide') notes.unshift([t('admin.suggestHide'), 'ai-suggest']);
   for (const [text, cls] of notes.reverse()) {
     const p = document.createElement('p');
     p.className = `${cls} small`;
@@ -181,7 +183,8 @@ $('#site-rows').addEventListener('click', async (e) => {
       await api(`/admin/sites/${site.id}/not-spam`, { method: 'POST' });
       toast(t('admin.notSpamDone', { name }));
     } else if (el.dataset.action === 'hide') {
-      const reason = await askReason(t('admin.hideConfirm', { name }), Boolean(site.owner), { title: t('admin.hideTitle', { name }), ok: t('admin.hide') });
+      // Claude's prepared reason is filled in; the admin can change it.
+      const reason = await askReason(t('admin.hideConfirm', { name }), Boolean(site.owner), { title: t('admin.hideTitle', { name }), ok: t('admin.hide'), input: site.ai?.ownerReason || '' });
       if (reason === null) return;
       await api(`/admin/sites/${site.id}/hide`, { method: 'POST', json: { reason } });
       toast(t('admin.hidden', { name }));
@@ -212,10 +215,10 @@ $('#site-rows').addEventListener('click', async (e) => {
 
 // Confirms a measure; when the owner has an e-mail, an optional message
 // (the reasons) is sent to them. Resolves with the message, '' or null (cancelled).
-async function askReason(text, hasOwner, { title, ok }) {
+async function askReason(text, hasOwner, { title, ok, input = '' }) {
   if (!hasOwner) return (await uiConfirm(text, { title, ok, danger: true })) ? '' : null;
   return uiDialog({
-    title, ok, danger: true, multiline: true, optional: true, input: '',
+    title, ok, danger: true, multiline: true, optional: true, input,
     text: `${text}\n\n${t('admin.reasonHelp')}`,
     placeholder: t('admin.reasonPlaceholder'),
   });

@@ -653,6 +653,17 @@ function setHidden(site, hidden, { ip, auto = false }) {
   accounts.audit(hidden ? 'site.hidden' : 'site.unhidden', { userId: site.user_id, siteId: site.id, siteName: site.name, ip, detail: auto ? { auto: true } : undefined });
 }
 
+// The statement of reasons for a site Claude calls spam: always a prepared
+// text, never Claude's own words. Null when there is none.
+const preparedReason = (row) => {
+  const category = row.ai_verdict === 'spam' && review.CATEGORIES[row.ai_category];
+  return category ? `${category.cs} Takový obsah podmínky použití zakazují (článek 4).` : null;
+};
+// What would happen automatically: 'hide' for spam with a prepared reason,
+// 'review' for the rest that is suspicious. Before AUTO_HIDE_FROM, the admin
+// sees this as Claude's suggestion and acts on it by hand.
+const prediction = (row) => (preparedReason(row) ? 'hide' : row.ai_verdict === 'unsure' ? 'review' : null);
+
 // Whether sites Claude calls spam are hidden from search engines on their own.
 const autoHideOn = () => /^\d{4}-\d{2}-\d{2}$/.test(config.AUTO_HIDE_FROM) && terms.today() >= config.AUTO_HIDE_FROM;
 
@@ -661,8 +672,8 @@ const autoHideOn = () => /^\d{4}-\d{2}-\d{2}$/.test(config.AUTO_HIDE_FROM) && te
 // later finds fine (the owner fixed it) is shown again.
 function applyVerdict(before, after) {
   if (after.spam_ok || after.deleted_at) return;
-  const category = review.CATEGORIES[after.ai_category];
-  if (after.ai_verdict === 'spam' && category && !after.hidden_at && autoHideOn()) {
+  const reason = preparedReason(after);
+  if (reason && !after.hidden_at && autoHideOn()) {
     setHidden(after, true, { auto: true });
     const owner = after.user_id ? accounts.userById(after.user_id) : null;
     if (owner && !owner.deleted_at) {
@@ -671,8 +682,7 @@ function applyVerdict(before, after) {
           to: owner.email, kind: 'measure', lang: 'cs',
           params: {
             measure: mail.measureText('cs', 'siteHidden', { name: after.name }),
-            // Always a prepared reason, never Claude's own words.
-            reason: `${category.cs} Takový obsah podmínky použití zakazují (článek 4).`,
+            reason,
             automation: mail.automationText('cs', 'auto'),
             contact: config.ABUSE_EMAIL, terms: `${config.PUBLIC_URL}/podminky`,
           },
@@ -837,6 +847,14 @@ function reviewNote(site, lang) {
     const verdict = { spam: cs ? 'spam' : 'spam', unsure: cs ? 'nejistý' : 'unsure', legit: cs ? 'v pořádku' : 'fine' }[site.ai_verdict];
     const category = review.CATEGORIES[site.ai_category]?.label;
     lines.push(`Claude: ${verdict}${category ? ` (${category})` : ''}. ${site.ai_reason || ''}`.trim());
+  }
+  // Before automatic hiding starts: what Claude suggests, for the admin to do by hand.
+  if (!site.hidden_at && !site.spam_ok && prediction(site) === 'hide' && !autoHideOn()) {
+    const [y, m, d] = config.AUTO_HIDE_FROM.split('-').map(Number);
+    const from = cs ? (y ? `od ${d}. ${m}. ${y} se to stane automaticky` : 'automaticky se to nestane') : y ? `automatic from ${config.AUTO_HIDE_FROM}` : 'not done automatically';
+    lines.push(cs
+      ? `Návrh: skrýt před vyhledávači (${from}). Vlastník by dostal odůvodnění: ${preparedReason(site)}`
+      : `Suggestion: hide from search engines (${from}). The owner would get the reasons: ${preparedReason(site)}`);
   }
   if (site.hidden_auto) lines.push(cs ? 'Web jsme automaticky skryli před vyhledávači a vlastníkovi poslali odůvodnění.' : 'The site was hidden from search engines automatically and its owner got the reasons.');
   if (inReview(site)) lines.push(cs ? 'Čeká na kontrolu v administraci.' : 'Waiting for review in the admin panel.');
@@ -1066,7 +1084,7 @@ const adminSite = (row) => ({
   hidden: Boolean(row.hidden_at),
   hiddenAuto: Boolean(row.hidden_auto),
   ai: row.ai_verdict
-    ? { verdict: row.ai_verdict, category: row.ai_category, categoryLabel: review.CATEGORIES[row.ai_category]?.label || null, reason: row.ai_reason, promoted: row.ai_promoted, checkedAt: row.ai_checked_at }
+    ? { verdict: row.ai_verdict, category: row.ai_category, suggest: prediction(row), ownerReason: preparedReason(row), categoryLabel: review.CATEGORIES[row.ai_category]?.label || null, reason: row.ai_reason, promoted: row.ai_promoted, checkedAt: row.ai_checked_at }
     : null,
   toReview: inReview(row),
 });
@@ -1176,6 +1194,7 @@ module.exports = {
   reviewDue,
   queueReview,
   TO_REVIEW,
+  reviewNote,
   spamStats,
   countReview,
   clearSpam,
