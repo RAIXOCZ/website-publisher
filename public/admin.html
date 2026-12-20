@@ -17,34 +17,40 @@
           <h1 data-i18n="admin.h1">Správa</h1>
         </div>
 
-        <div class="with-side">
-          <aside class="side-panel glass">
-            <div class="usage">
-              <div class="usage-label"><span data-i18n="admin.storage">Úložiště</span><span class="muted" id="storage-text"></span></div>
-              <div class="meter"><div id="storage-bar"></div></div>
-            </div>
-            <nav class="side-nav" role="tablist" aria-orientation="vertical">
-              <button type="button" role="tab" data-tab="sites" aria-selected="true"><span data-i18n="admin.tabSites">Weby</span> <span class="count count-alert" id="count-review" hidden>0</span></button>
-              <button type="button" role="tab" data-tab="reports" aria-selected="false"><span data-i18n="admin.tabReports">Nahlášení</span> <span class="count" id="count-reports" hidden>0</span></button>
-              <button type="button" role="tab" data-tab="users" aria-selected="false"><span data-i18n="admin.tabUsers">Uživatelé</span></button>
-              <button type="button" role="tab" data-tab="spam" aria-selected="false"><span data-i18n="admin.tabSpam">Spam</span></button>
-              <button type="button" role="tab" data-tab="visits" aria-selected="false"><span data-i18n="stats.title">Návštěvnost</span></button>
-              <button type="button" role="tab" data-tab="announce" aria-selected="false"><span data-i18n="announce.tab">Oznámení</span></button>
-              <button type="button" role="tab" data-tab="whitelist" aria-selected="false"><span data-i18n="admin.tabWhitelist">IP whitelist</span></button>
-            </nav>
-            <div class="side-foot">
-              <button class="side-item danger" type="button" id="logout"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l-5-5 5-5M5 12h11"/></svg><span data-i18n="nav.logout">Odhlásit</span></button>
-            </div>
-          </aside>
+        <!-- Tabs across the top; storage and signing out at the end. -->
+        <div class="admin-bar">
+          <nav class="admin-tabs" role="tablist">
+            <button type="button" role="tab" data-tab="sites" aria-selected="true" data-i18n="admin.tabSites">Weby</button>
+            <button type="button" role="tab" data-tab="review" aria-selected="false"><span data-i18n="admin.tabReview">Kontrola</span> <span class="count count-alert" id="count-moderation" hidden>0</span></button>
+            <button type="button" role="tab" data-tab="users" aria-selected="false" data-i18n="admin.tabUsers">Uživatelé</button>
+            <button type="button" role="tab" data-tab="visits" aria-selected="false" data-i18n="stats.title">Návštěvnost</button>
+            <button type="button" role="tab" data-tab="announce" aria-selected="false" data-i18n="announce.tab">Oznámení</button>
+            <button type="button" role="tab" data-tab="whitelist" aria-selected="false" data-i18n="admin.tabWhitelist">IP whitelist</button>
+          </nav>
+          <div class="admin-bar-end small">
+            <span class="muted"><span data-i18n="admin.storage">Úložiště</span> <span id="storage-text"></span></span>
+            <button type="button" class="link-button" id="logout" data-i18n="nav.logout">Odhlásit</button>
+          </div>
+        </div>
 
+        <div class="admin-layout">
           <div class="admin-main">
 
-        <section class="table-panel glass" data-panel="sites">
+        <!-- Kontrola: everything about spam and abuse in one place. -->
+        <div class="review-head" data-panel="review" hidden>
+          <div class="segmented" role="group" id="review-view" aria-label="Zobrazit" data-i18n-aria="admin.view">
+            <button type="button" data-sub="sites" aria-pressed="true"><span data-i18n="admin.subSites">Weby ke kontrole</span> <span class="count" id="count-review" hidden>0</span></button>
+            <button type="button" data-sub="reports" aria-pressed="false"><span data-i18n="admin.tabReports">Nahlášení</span> <span class="count" id="count-reports" hidden>0</span></button>
+            <button type="button" data-sub="stats" aria-pressed="false" data-i18n="admin.subStats">Statistiky</button>
+          </div>
+          <div class="claude-status" id="claude-status" hidden><p class="small"></p><button type="button" class="btn btn-sm btn-accent" id="review-all" hidden></button></div>
+        </div>
+
+        <section class="table-panel glass" data-panel="sites" data-sub="sites">
           <div class="toolbar">
             <input type="text" class="filter" data-for="sites" aria-label="Hledat" data-i18n-aria="admin.filterLabel" data-i18n-placeholder="admin.filter" placeholder="Hledat…" autocomplete="off">
             <div class="segmented" role="group" id="site-view" aria-label="Zobrazit" data-i18n-aria="admin.view">
               <button type="button" data-view="active" aria-pressed="true" data-i18n="admin.viewActive">Aktivní</button>
-              <button type="button" data-view="review" aria-pressed="false"><span data-i18n="admin.viewReview">Ke kontrole</span><span id="review-count"></span></button>
               <button type="button" data-view="hidden" aria-pressed="false" data-i18n="admin.viewHidden">Skryté</button>
               <button type="button" data-view="deleted" aria-pressed="false" data-i18n="admin.viewDeleted">Smazané</button>
             </div>
@@ -74,7 +80,7 @@
           </div>
         </section>
 
-        <section class="table-panel glass" data-panel="reports" hidden>
+        <section class="table-panel glass" data-panel="reports" data-sub="reports" hidden>
           <div class="toolbar">
             <label class="check"><input type="checkbox" id="show-closed-reports"> <span data-i18n="admin.showClosed">Zobrazit vyřízená</span></label>
           </div>
@@ -114,9 +120,8 @@
           </div>
         </section>
 
-        <section class="table-panel glass" data-panel="spam" hidden>
+        <section class="table-panel glass" data-panel="spam" data-sub="stats" hidden>
           <div class="stats" id="spam-stats">
-            <div class="claude-status" id="claude-status" hidden><p class="small"></p><button type="button" class="btn btn-sm btn-accent" id="review-all" hidden></button></div>
             <div class="stats-filters">
               <div class="segmented" role="group" id="spam-days"></div>
             </div>

@@ -799,6 +799,8 @@ admin.get('/spam', (req, res) => {
   const days = [7, 30, 90].includes(Number(req.query.days)) ? Number(req.query.days) : 30;
   res.json(sites.spamStats(days));
 });
+// How far Claude got with the sites (for the Kontrola tab).
+admin.get('/claude', (req, res) => res.json(sites.claudeStatus()));
 // Claude checks every live site it has not checked yet, in the background.
 admin.post('/review-all', (req, res) => {
   if (!review.enabled()) return fail(req, res, 400, 'reviewOff');

@@ -62,15 +62,11 @@ const siteList = infiniteList({
   onPage: (page) => {
     data.activeSites = page.active;
     const { used, limit } = page.storage;
-    const share = limit ? Math.min(1, used / limit) : 0;
     $('#storage-text').textContent = `${formatBytes(used)} / ${formatBytes(limit)}`;
-    $('#storage-bar').style.width = `${(share * 100).toFixed(1)}%`;
-    $('#storage-bar').classList.toggle('full', share >= 0.8);
+    $('#storage-text').classList.toggle('warn', limit > 0 && used / limit >= 0.8);
     $('#stats').textContent = sitesLabel(page.total);
     claudeOn = page.claude;
-    $('#review-count').textContent = page.review ? ` ${page.review}` : '';
-    $('#count-review').textContent = page.review;
-    $('#count-review').hidden = !page.review;
+    setCount('review', page.review);
   },
 });
 
@@ -265,9 +261,7 @@ const reportList = infiniteList({
   load: (cursor) => api(`/admin/reports?${new URLSearchParams({ status: $('#show-closed-reports').checked ? 'all' : 'open', ...(cursor ? { cursor } : {}) })}`),
   render: reportRow,
   onPage: (page) => {
-    $('#count-reports').textContent = page.open;
-    $('#count-reports').classList.toggle('count-alert', page.open > 0);
-    $('#count-reports').hidden = !page.open;
+    setCount('reports', page.open);
   },
 });
 
@@ -669,16 +663,27 @@ function showClaudeStatus(c) {
   $('#review-all').hidden = !c.unchecked || Boolean(c.queued);
   $('#review-all').textContent = t('spam.claudeCheckAll', { n: c.unchecked.toLocaleString(LANG) });
   clearTimeout(claudePoll);
-  if (c.queued) claudePoll = setTimeout(() => { if (!$('[data-panel=spam]').hidden) loadSpam(); }, 5000);
+  // While Claude works, the numbers and the list refresh every few seconds.
+  if (c.queued) {
+    claudePoll = setTimeout(() => {
+      if (currentTab === 'review') loadClaude().then(() => reviewSub === 'sites' && siteList.reset()).catch(() => {});
+    }, 5000);
+  }
+}
+
+let claudeState = null;
+async function loadClaude() {
+  claudeState = await api('/admin/claude');
+  showClaudeStatus(claudeState);
 }
 
 $('#review-all').addEventListener('click', async () => {
-  const n = (spamState.data?.claude?.unchecked || 0).toLocaleString(LANG);
+  const n = (claudeState?.unchecked || 0).toLocaleString(LANG);
   if (!(await uiConfirm(t('spam.claudeConfirm', { n }), { title: t('spam.claudeCheckAll', { n }), ok: t('spam.claudeStart') }))) return;
   try {
     const { queued } = await api('/admin/review-all', { method: 'POST' });
     toast(t('spam.claudeStarted', { n: queued.toLocaleString(LANG) }));
-    await loadSpam();
+    await loadClaude();
   } catch (err) {
     uiError(err);
   }
@@ -693,13 +698,11 @@ async function loadSpam() {
     root.classList.remove('loading');
   }
   const d = spamState.data;
-  $('#count-review').textContent = d.now;
-  $('#count-review').hidden = !d.now;
+  setCount('review', d.now);
   $('[data-stat=now]', root).textContent = d.now.toLocaleString(LANG);
   $('[data-stat=sites]', root).textContent = d.totals.sites.toLocaleString(LANG);
   $('[data-stat=spam]', root).textContent = `${d.totals.spam.toLocaleString(LANG)} (${percent(d.totals.spam, d.totals.sites)})`;
   drawSpamChart();
-  showClaudeStatus(d.claude);
 
   statRows($('#spam-channels'), d.channels.map((c) => ({
     label: t(`spam.via.${c.via}`) === `spam.via.${c.via}` ? c.via : t(`spam.via.${c.via}`),
@@ -721,8 +724,7 @@ async function loadSpam() {
   })), {
     onClick: (row) => {
       $('.filter[data-for="sites"]').value = row.email;
-      setSiteView('review');
-      showTab('sites');
+      showTab('review', 'sites');
     },
   });
   if (d.accountCount > d.accounts.length) $('#spam-accounts').insertAdjacentHTML('beforeend', `<li class="muted small">${t('spam.moreAccounts', { n: d.accountCount })}</li>`);
@@ -896,24 +898,58 @@ ${t('announce.onlyNewText', { n: err.data.newRecipients })}`, { title: t('announ
 });
 setAnnounceKind('terms');
 
-function showTab(tab) {
-  if (tab === 'spam') loadSpam().catch(uiError);
+// The badges: sites to review and open reports, and both on the Kontrola tab.
+const counts = { review: 0, reports: 0 };
+function setCount(name, n) {
+  counts[name] = n;
+  $(`#count-${name}`).textContent = n;
+  $(`#count-${name}`).hidden = !n;
+  $(`#count-${name}`).classList.toggle('count-alert', n > 0);
+  const all = counts.review + counts.reports;
+  $('#count-moderation').textContent = all;
+  $('#count-moderation').hidden = !all;
+}
+
+// Tabs across the top. "Kontrola" has its own parts: sites to review (the
+// same list as Weby, filtered), reports, and the spam statistics.
+let currentTab = 'sites';
+let reviewSub = 'sites';
+function showTab(tab, sub = tab === 'review' ? reviewSub : null) {
+  const was = siteView;
+  currentTab = tab;
+  if (tab === 'review') reviewSub = sub;
   if (tab === 'announce') loadAnnouncements().catch(uiError);
   if (tab === 'visits') {
     if (visits) visits.reload();
     else visits = statsPanel($('#visits'), { endpoint: '/admin/stats', sites: '/admin/sites', siteCount: data.activeSites });
   }
+  if (tab === 'review') {
+    loadClaude().catch(() => {});
+    if (sub === 'stats') loadSpam().catch(uiError);
+    for (const b of $('#review-view').children) b.setAttribute('aria-pressed', String(b.dataset.sub === sub));
+  }
+  // The sites list serves both tabs: Weby without the review filter, Kontrola with it.
+  const onReview = tab === 'review' && sub === 'sites';
+  $('#site-view').hidden = onReview;
+  if (onReview) siteView = 'review';
+  else if (siteView === 'review') siteView = 'active';
+  for (const b of $('#site-view').children) b.setAttribute('aria-pressed', String(b.dataset.view === siteView));
+  if (siteView !== was) siteList.reset();
   for (const el of document.querySelectorAll('[role=tab]')) el.setAttribute('aria-selected', String(el.dataset.tab === tab));
-  for (const el of document.querySelectorAll('[data-panel]')) el.hidden = el.dataset.panel !== tab;
+  for (const el of document.querySelectorAll('[data-panel]')) {
+    el.hidden = !(el.dataset.panel === tab || (tab === 'review' && el.dataset.sub === sub));
+  }
 }
 for (const el of document.querySelectorAll('[role=tab]')) el.addEventListener('click', () => showTab(el.dataset.tab));
+for (const b of $('#review-view').children) b.addEventListener('click', () => showTab('review', b.dataset.sub));
 const lists = { sites: siteList, users: userList };
 for (const el of document.querySelectorAll('.filter')) el.addEventListener('input', debounce(() => lists[el.dataset.for].reset()));
 for (const b of $('#site-view').children) b.addEventListener('click', () => setSiteView(b.dataset.view));
 $('#show-deleted-users').addEventListener('change', () => userList.reset());
 $('#show-closed-reports').addEventListener('change', () => reportList.reset());
 // The link in the e-mail about a new report opens its tab.
-if (location.hash === '#reports') showTab('reports');
+if (location.hash === '#reports') showTab('review', 'reports');
+if (location.hash === '#review') showTab('review', 'sites');
 
 $('#logout').addEventListener('click', async () => {
   await api('/auth/logout', { method: 'POST' });

@@ -78,7 +78,7 @@ test('a link farm waits for review, the admin is told and can clear it', async (
   // The admin panel lists the sites waiting for review, with the decisions first.
   await signInAsAdmin(page);
   await page.goto('/admin');
-  await page.locator('#site-view [data-view=review]').click();
+  await page.locator('[data-tab=review]').click();
   await page.locator('.filter[data-for="sites"]').fill(name);
   const row = page.locator('#site-rows tr').filter({ hasText: name });
   await expect(row.locator('.spam-chip')).toHaveText('ke kontrole');
@@ -124,7 +124,8 @@ test('the Spam tab shows statistics of flagged sites; an account opens its sites
   expect((await request.get('/api/admin/spam')).status()).toBe(404);
 
   await page.goto('/admin');
-  await page.locator('[data-tab=spam]').click();
+  await page.locator('[data-tab=review]').click();
+  await page.locator('#review-view [data-sub=stats]').click();
   const panel = page.locator('[data-panel=spam]');
   await expect(panel.locator('[data-stat=sites]')).not.toHaveText('0');
   await expect(panel.locator('.chart .bars path.part').first()).toBeVisible();
@@ -134,10 +135,10 @@ test('the Spam tab shows statistics of flagged sites; an account opens its sites
   await panel.locator('[aria-pressed]', { hasText: '90 dní' }).click();
   await expect(panel.locator('[aria-pressed=true]', { hasText: '90 dní' })).toBeVisible();
 
-  // The account opens the Sites tab with its flagged sites.
+  // The account opens its sites waiting for review.
   await panel.locator('#spam-accounts .link-btn').first().click();
   await expect(page.locator('[data-panel=sites]')).toBeVisible();
-  await expect(page.locator('#site-view [data-view=review]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#review-view [data-sub=sites]')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('#site-rows .spam-chip').first()).toBeVisible();
 });
 
@@ -327,12 +328,13 @@ test.describe('Claude reviews new sites', () => {
     expect(res.status()).toBe(200);
     expect(typeof (await res.json()).queued).toBe('number');
     await page.goto(`${BASE}/admin`);
-    await page.locator('[data-tab="spam"]').click();
+    await page.locator('[data-tab=review]').click();
     await expect(page.locator('#claude-status p')).toContainText('Claude');
     // Without an API key the line is not there.
     await signInAsAdmin(page);
     await page.goto('/admin');
-    await page.locator('[data-tab="spam"]').click();
+    await page.locator('[data-tab=review]').click();
+    await page.locator('#review-view [data-sub=stats]').click();
     await expect(page.locator('#spam-stats .stat-value').first()).toBeVisible();
     await expect(page.locator('#claude-status')).toBeHidden();
     expect((await page.request.post('/api/admin/review-all', { headers: HEADERS })).status()).toBe(400);
@@ -346,7 +348,7 @@ test.describe('Claude reviews new sites', () => {
 
     await signInAsAdmin(page, BASE);
     await page.goto(`${BASE}/admin`);
-    await page.locator('#site-view [data-view=review]').click();
+    await page.locator('[data-tab=review]').click();
     await page.locator('.filter[data-for="sites"]').fill(name);
     const row = page.locator('#site-rows tr').filter({ hasText: name });
     await expect(row.locator('.hidden-chip')).toHaveText('skrytý automaticky');
@@ -366,7 +368,7 @@ test.describe('Claude reviews new sites', () => {
 
     await signInAsAdmin(page, BASE);
     await page.goto(`${BASE}/admin`);
-    await page.locator('#site-view [data-view=review]').click();
+    await page.locator('[data-tab=review]').click();
     await page.locator('.filter[data-for="sites"]').fill(name);
     const row = page.locator('#site-rows tr').filter({ hasText: name });
     await expect(row.locator('.flag-text')).toHaveText('Claude: nejisté');
@@ -390,6 +392,7 @@ test.describe('Claude reviews new sites', () => {
     expect(measure.text).toContain('Na web upozornila automatická kontrola (pravidla a model umělé inteligence), o opatření ale rozhodl člověk.');
 
     // In the Hidden view, it can be shown again.
+    await page.locator('[data-tab=sites]').click();
     await page.locator('#site-view [data-view=hidden]').click();
     await expect(row.locator('.hidden-chip')).toBeVisible();
     await rowAction(row, 'unhide');

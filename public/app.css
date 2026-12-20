@@ -1167,3 +1167,17 @@ textarea:focus { border-color: var(--teal-2); box-shadow: 0 0 0 4px var(--ring);
 .announce-history { margin: 32px 0 8px; padding-top: 24px; border-top: 1px solid var(--glass-line); }
 .claude-status { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 0 0 16px; margin: 0 0 16px; border-bottom: 1px solid var(--glass-line); }
 .claude-status p { margin: 0; color: var(--muted); }
+
+/* Admin: tabs across the top, storage and signing out at their end. */
+.admin-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; margin: 0 0 20px; border-bottom: 1px solid var(--glass-line); }
+.admin-tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+.admin-tabs button { display: inline-flex; align-items: center; gap: 6px; padding: 10px 12px; margin-bottom: -1px; border: 0; border-bottom: 2px solid transparent; background: none; font: 600 15px/1.2 var(--body); color: var(--muted); cursor: pointer; }
+.admin-tabs button:hover { color: var(--ink); }
+.admin-tabs button[aria-selected='true'] { color: var(--ink); border-bottom-color: var(--accent); cursor: default; }
+.admin-bar-end { display: flex; align-items: center; gap: 16px; padding: 8px 0; }
+#storage-text.warn { color: var(--danger); }
+.admin-layout > .admin-main { display: flex; flex-direction: column; gap: 16px; }
+.review-head { display: flex; flex-direction: column; gap: 12px; }
+.review-head .claude-status { padding: 12px 16px; margin: 0; border: 1px solid var(--glass-line); border-radius: 12px; background: var(--glass); }
+.review-head #review-view { align-self: flex-start; }
+.review-head .count { margin-left: 4px; }
