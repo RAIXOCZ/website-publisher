@@ -75,10 +75,10 @@ async function mailToken(request, email, kind) {
  * and signs `request` in. With page.request the browser page is signed in
  * too, as they share cookies. Returns { email, site }.
  */
-async function createAccount(request, { email = uniqueEmail(), site = unique('first'), html = '<h1>First site</h1>' } = {}) {
+async function createAccount(request, { email = uniqueEmail(), site = unique('first'), html = '<h1>First site</h1>', firstName = 'Tomáš', lastName = 'Uher' } = {}) {
   const res = await request.post('/api/sites', {
     headers: HEADERS,
-    multipart: { name: site, email, firstName: 'Test', lastName: 'User', f: htmlFile(html) },
+    multipart: { name: site, email, firstName, lastName, f: htmlFile(html) },
   });
   expect(res.status(), await res.text()).toBe(200);
   const token = await mailToken(request, email, 'publish');

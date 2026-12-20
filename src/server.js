@@ -354,6 +354,7 @@ api.post('/auth/register', json, async (req, res) => {
   const firstName = accounts.cleanName(req.body?.firstName);
   const lastName = accounts.cleanName(req.body?.lastName);
   if (!firstName || !lastName) return fail(req, res, 400, 'nameRequired');
+  if (!accounts.activeUserByEmail(email) && spam.checkName(firstName, lastName)?.level === 'fake') return fail(req, res, 400, 'nameFake');
   if (!accounts.activeUserByEmail(email) && spam.isThrowaway(email)) return fail(req, res, 400, 'emailThrowaway');
   if (!(await turnstile.verify(req, ipOf(req)))) return fail(req, res, 403, 'captchaFailed');
   if (!emailAllowed(`ip:${ipOf(req)}`, `to:${email}`)) return fail(req, res, 429, 'tooManyEmails');
@@ -464,6 +465,9 @@ api.post('/me', requireUser, json, (req, res) => {
   const firstName = accounts.cleanName(req.body?.firstName);
   const lastName = accounts.cleanName(req.body?.lastName);
   if (!firstName || !lastName) return fail(req, res, 400, 'nameRequired');
+  // An unchanged name passes, so nobody is stuck with an account made earlier.
+  const changed = firstName !== user.first_name || lastName !== user.last_name;
+  if (changed && spam.checkName(firstName, lastName)?.level === 'fake') return fail(req, res, 400, 'nameFake');
   accounts.updateNames(user, { firstName, lastName }, ipOf(req));
   res.json({ user: accounts.publicUser(accounts.userById(user.id)) });
 });
@@ -614,6 +618,7 @@ api.post('/sites', async (req, res) => {
     const firstName = accounts.cleanName(f.firstName);
     const lastName = accounts.cleanName(f.lastName);
     if (!existing && (!firstName || !lastName)) throw new sites.UserError('nameRequired');
+    if (!existing && spam.checkName(firstName, lastName)?.level === 'fake') throw new sites.UserError('nameFake');
     if (!existing && spam.isThrowaway(email)) throw new sites.UserError('emailThrowaway');
     if (!(await turnstile.verify(req, ip))) throw new sites.UserError('captchaFailed', 403);
     if (!emailAllowed(`ip:${ip}`, `to:${email}`)) throw new sites.UserError('tooManyEmails', 429);
@@ -918,7 +923,12 @@ admin.get('/stats', (req, res) => {
   if (!site) return fail(req, res, 404, 'siteNotFound');
   res.json(stats.series({ siteId: site.id }, range));
 });
-admin.get('/users', (req, res) => res.json({ ...accounts.listUsersPage({ deleted: deletedFilter(req), ...listQuery(req) }), active: accounts.countUsers() }));
+admin.get('/users', (req, res) => {
+  const page = accounts.listUsersPage({ deleted: deletedFilter(req), ...listQuery(req) });
+  // Names that look made up get a mark (spam.checkName).
+  for (const u of page.items) u.nameFlag = u.isAdmin ? null : spam.checkName(u.firstName, u.lastName);
+  res.json({ ...page, active: accounts.countUsers() });
+});
 admin.get('/users/:id/audit', (req, res) => {
   const user = adminUser(req, res);
   if (user) res.json({ user: accounts.publicUser(user), ...accounts.auditForUser(user.id, { forOwner: false, cursor: req.query.cursor }) });
@@ -1063,6 +1073,7 @@ api.post('/oauth/requests/:id/email', json, async (req, res) => {
   const firstName = accounts.cleanName(req.body?.firstName);
   const lastName = accounts.cleanName(req.body?.lastName);
   if (!user && (!firstName || !lastName)) return res.status(400).json({ error: t(langOf(req), 'oauth.needName'), needName: true });
+  if (!user && spam.checkName(firstName, lastName)?.level === 'fake') return fail(req, res, 400, 'nameFake');
   if (!user && spam.isThrowaway(email)) return fail(req, res, 400, 'emailThrowaway');
   if (!(await turnstile.verify(req, ipOf(req)))) return fail(req, res, 403, 'captchaFailed');
   if (!emailAllowed(`ip:${ipOf(req)}`, `to:${email}`)) return fail(req, res, 429, 'tooManyEmails');

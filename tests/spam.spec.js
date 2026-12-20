@@ -225,19 +225,19 @@ test('no new accounts from throwaway e-mail services', async ({ request }) => {
   const email = `bot${Date.now()}+freepages@mail.grokbot.com`;
   const message = 'Adresy z jednorázových e-mailových služeb nepřijímáme. Použijte svůj běžný e-mail.';
 
-  const register = await request.post('/api/auth/register', { headers: HEADERS, data: { email, firstName: 'A', lastName: 'B' } });
+  const register = await request.post('/api/auth/register', { headers: HEADERS, data: { email, firstName: 'Alena', lastName: 'Bártová' } });
   expect(register.status()).toBe(400);
   expect((await register.json()).error).toBe(message);
 
   const publish = await request.post('/api/sites', {
     headers: HEADERS,
-    multipart: { name: unique('bot'), email: 'x@sharklasers.com', firstName: 'A', lastName: 'B', f: { name: 'index.html', mimeType: 'text/html', buffer: Buffer.from('<h1>x</h1>') } },
+    multipart: { name: unique('bot'), email: 'x@sharklasers.com', firstName: 'Alena', lastName: 'Bártová', f: { name: 'index.html', mimeType: 'text/html', buffer: Buffer.from('<h1>x</h1>') } },
   });
   expect(publish.status()).toBe(400);
   expect((await publish.json()).error).toBe(message);
 
   // An ordinary address still works.
-  const ok = await request.post('/api/auth/register', { headers: HEADERS, data: { email: `ok${Date.now()}@example.com`, firstName: 'A', lastName: 'B' } });
+  const ok = await request.post('/api/auth/register', { headers: HEADERS, data: { email: `ok${Date.now()}@example.com`, firstName: 'Alena', lastName: 'Bártová' } });
   expect(ok.status()).toBe(200);
 });
 

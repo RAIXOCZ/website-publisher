@@ -51,6 +51,47 @@ function isThrowaway(email) {
   return Boolean(domain) && THROWAWAY_MAIL.some((d) => domain === d || domain.endsWith(`.${d}`));
 }
 
+/* ---------- names ----------
+   A real name cannot be verified, but some are plainly made up. checkName
+   tells them apart: 'fake' is refused at sign-up, 'suspicious' only shows in
+   the admin panel (and to Claude). Unusual real names (Li, Ng, O'Neil,
+   Smrž, Jean-Luc) must pass, so the rules stay narrow. */
+
+const plain = (s) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+// Words people type instead of a name.
+const NOT_NAMES = new Set([
+  'test', 'testik', 'tester', 'testovaci', 'testing', 'asdf', 'asd', 'qwe', 'qwer', 'qwert', 'qwerty', 'qwertz', 'yxcv', 'zxcv',
+  'xxx', 'xx', 'abc', 'abcd', 'aaa', 'jmeno', 'prijmeni', 'name', 'surname', 'firstname', 'lastname', 'nobody', 'nikdo', 'anonym',
+  'anonymous', 'neco', 'nevim', 'foo', 'bar', 'lol', 'admin', 'user', 'uzivatel', 'nic', 'none', 'null', 'undefined', 'fake',
+]);
+const KEY_ROWS = ['qwertyuiop', 'qwertzuiop', 'asdfghjkl', 'yxcvbnm', 'zxcvbnm'];
+const VOWELS = /[aeiouy]/;
+
+/** 'fake', 'suspicious' or null, with why ({ level, why }). */
+function checkName(firstName, lastName) {
+  const parts = [firstName, lastName].map((p) => String(p || '').trim());
+  const whole = parts.join(' ');
+  // Letters, spaces and the marks names use; nothing else.
+  if (/[^\p{L}\p{M}\s.'’-]/u.test(whole)) return { level: 'fake', why: 'chars' };
+  const words = parts.map((p) => plain(p).replace(/[^a-z]/g, ''));
+  if (words.some((w) => !w)) return { level: 'fake', why: 'chars' };
+  if (words.some((w) => NOT_NAMES.has(w))) return { level: 'fake', why: 'word' };
+  if (words.some((w) => w.length >= 2 && /^(.)\1+$/.test(w))) return { level: 'fake', why: 'repeat' };
+  // Two letters for the whole name (Aza Zaz, Ab Ba).
+  if (new Set(words.join('')).size <= 2) return { level: 'fake', why: 'letters' };
+  // Suspicious: what made-up names tend to look like.
+  if (words[0] === words[1]) return { level: 'suspicious', why: 'same' };
+  const letters = (w) => [...new Set(w)].sort().join('');
+  if (letters(words[0]) === letters(words[1])) return { level: 'suspicious', why: 'sameLetters' };
+  if (words.some((w) => /(.)\1\1/.test(w))) return { level: 'suspicious', why: 'repeat' };
+  if (words.some((w) => w.length >= 4 && KEY_ROWS.some((row) => row.includes(w)))) return { level: 'suspicious', why: 'keyboard' };
+  if (words.some((w) => w.length >= 4 && /^(.{1,3})\1+$/.test(w) && new Set(w).size <= 2)) return { level: 'suspicious', why: 'repeat' };
+  // No vowel at all (Czech names without one have r or l: Smrž, Vlk).
+  if (words.some((w) => w.length >= 3 && !VOWELS.test(w) && !/[rl]/.test(w))) return { level: 'suspicious', why: 'vowels' };
+  if (words[0].length + words[1].length <= 3) return { level: 'suspicious', why: 'short' };
+  return null;
+}
+
 const LIMITS = { files: 300, fileBytes: 2 * 1024 * 1024, totalBytes: 10 * 1024 * 1024 };
 // A page counts as "mostly links" with this many links to other (not common)
 // hosts and fewer words of its own per link.
@@ -247,4 +288,4 @@ function nofollow(html, ownHost) {
   });
 }
 
-module.exports = { RULES_VERSION, isThrowaway, scan, describe, nofollow, hostOf, promotesOwn, htmlFiles, visibleText, ANCHOR_RE, HREF_RE, LIMITS };
+module.exports = { RULES_VERSION, checkName, isThrowaway, scan, describe, nofollow, hostOf, promotesOwn, htmlFiles, visibleText, ANCHOR_RE, HREF_RE, LIMITS };

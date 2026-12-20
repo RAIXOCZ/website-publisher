@@ -34,7 +34,7 @@ test('e-mail forms need a valid Turnstile token', async ({ request }) => {
   const register = (token) =>
     request.post('/api/auth/register', {
       headers: { ...HEADERS, ...(token ? { 'X-Turnstile-Token': token } : {}) },
-      data: { email: uniqueEmail('ts'), firstName: 'Tea', lastName: 'Test' },
+      data: { email: uniqueEmail('ts'), firstName: 'Tereza', lastName: 'Tichá' },
     });
   expect((await register(null)).status()).toBe(403);
   expect((await register('pass-token')).status()).toBe(200);
@@ -42,7 +42,7 @@ test('e-mail forms need a valid Turnstile token', async ({ request }) => {
   const publish = (token) =>
     request.post('/api/sites', {
       headers: { ...HEADERS, ...(token ? { 'X-Turnstile-Token': token } : {}) },
-      multipart: { name: unique('ts'), email: uniqueEmail('ts'), firstName: 'Tea', lastName: 'Test', f: htmlFile },
+      multipart: { name: unique('ts'), email: uniqueEmail('ts'), firstName: 'Tereza', lastName: 'Tichá', f: htmlFile },
     });
   expect((await publish(null)).status()).toBe(403);
   const ok = await publish('pass-token');
@@ -74,8 +74,8 @@ test('the sign-in and publish forms get a token from the widget', async ({ page 
   await expect.poll(() => page.evaluate(() => window.__turnstileRenders)).toBe(1);
   await pick(page, page.locator('#pick-folder'), FIXTURES.site);
   await page.locator('#name').fill(unique('tsui'));
-  await page.locator('#id-first').fill('Tea');
-  await page.locator('#id-last').fill('Test');
+  await page.locator('#id-first').fill('Tereza');
+  await page.locator('#id-last').fill('Tichá');
   await page.locator('#id-email').fill(uniqueEmail('tsui'));
   await page.locator('#publish').click();
   await expect(page.locator('#pending')).toBeVisible();

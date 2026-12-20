@@ -29,7 +29,7 @@ test('one site can have at most SITE_MAX_MB', async ({ request, playwright }) =>
   expect(preview.status()).toBe(413);
   const pending = await request.post('/api/sites', {
     headers: { ...HEADERS, ...cs },
-    multipart: { name: unique('p'), email: `${unique('v')}@example.com`, firstName: 'A', lastName: 'B', f: siteOf(1100) },
+    multipart: { name: unique('p'), email: `${unique('v')}@example.com`, firstName: 'Alena', lastName: 'Bártová', f: siteOf(1100) },
   });
   expect(pending.status()).toBe(413);
 });

@@ -114,7 +114,7 @@ test.describe('publishing without an account', () => {
     expect((await send({})).status()).toBe(400);
     expect((await (await send({ email: 'not-an-email' })).json()).error).toBe('Pro zveřejnění zadejte e-mail, jméno a příjmení.');
     expect((await (await send({ email: uniqueEmail() })).json()).error).toBe('Zadejte jméno a příjmení.');
-    const ok = await send({ email: uniqueEmail(), firstName: 'A', lastName: 'B' });
+    const ok = await send({ email: uniqueEmail(), firstName: 'Alena', lastName: 'Bártová' });
     expect(await ok.json()).toMatchObject({ pending: true, hours: 24 });
   });
 

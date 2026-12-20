@@ -111,7 +111,7 @@ test('sites list shows owners and filters by name or e-mail', async ({ page, pla
   await expect(row).toBeVisible();
   await expect(row.locator('.site-link')).toHaveAttribute('href', `http://localhost:4317/${site}/`);
   await expect(row).toContainText(email);
-  await expect(row.locator('.owner-email')).toHaveAttribute('title', 'Test User');
+  await expect(row.locator('.owner-email')).toHaveAttribute('title', 'Tomáš Uher');
 
   await page.locator('.filter[data-for=sites]').fill('no-such-site-here');
   await expect(row).toBeHidden();
@@ -212,7 +212,7 @@ test('users: history with IPs, delete (unlink, keep data) and purge', async ({ p
   await login(page);
   await page.locator('[role=tab][data-tab=users]').click();
   const row = userRow(page, email);
-  await expect(row).toContainText('Test User');
+  await expect(row).toContainText('Tomáš Uher');
   await expect(row.locator('code')).toHaveText(/127\.0\.0\.1|::1/);
 
   await rowAction(row, 'audit');
@@ -388,4 +388,25 @@ test('the "⋯" menu of a deleted site opens above the rows below it', async ({ 
   const box = await purge.boundingBox();
   const hit = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.dataset.action, { x: box.x + box.width / 2, y: box.y + box.height / 2 });
   expect(hit).toBe('purge');
+});
+
+test('made-up names are refused at sign-up; doubtful ones are marked for the admin', async ({ page, playwright, request }) => {
+  const cs = { ...HEADERS, 'Accept-Language': 'cs' };
+  for (const [firstName, lastName] of [['Aza', 'Zaz'], ['asdf', 'Novák'], ['Jan', '123'], ['Test', 'Testovací']]) {
+    const res = await request.post('/api/auth/register', { headers: cs, data: { email: `${unique('fake')}@example.com`, firstName, lastName } });
+    expect(res.status(), `${firstName} ${lastName}`).toBe(400);
+    expect((await res.json()).error).toBe('Zadejte prosím své skutečné jméno a příjmení.');
+  }
+  // Unusual real names pass.
+  for (const [firstName, lastName] of [['Li', 'Ng'], ['Petr', 'Smrž'], ['Jean-Luc', "O'Neil"]]) {
+    const res = await request.post('/api/auth/register', { headers: cs, data: { email: `${unique('real')}@example.com`, firstName, lastName } });
+    expect(res.status(), `${firstName} ${lastName}`).toBe(200);
+  }
+
+  const { email } = await createAccount(await playwright.request.newContext({ baseURL: 'http://localhost:4317' }), { firstName: 'Ota', lastName: 'Tao' });
+  await login(page);
+  await page.locator('[role=tab][data-tab=users]').click();
+  const chip = userRow(page, email).locator('.chip', { hasText: 'podezřelé jméno' });
+  await expect(chip).toBeVisible();
+  await expect(chip).toHaveAttribute('title', 'Ota Tao: jméno a příjmení mají stejná písmena');
 });

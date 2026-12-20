@@ -51,7 +51,7 @@ test('an invalid or used link cannot be consumed', async ({ page, request }) => 
 test('the account page shows sites, lets you change your name and rename or delete sites', async ({ page, request }) => {
   const { email, site } = await signIn(page);
   await page.goto('/ucet');
-  await expect(page.locator('#account-name')).toHaveText('Test User');
+  await expect(page.locator('#account-name')).toHaveText('Tomáš Uher');
   await expect(page.locator('#account-email')).toContainText(email);
 
   const card = page.locator(`#sites .site-card[data-name="${site}"]`);
@@ -230,7 +230,7 @@ test('an account can be created without uploading a site', async ({ page, reques
   await expect(page.locator('#sites-empty')).toBeVisible();
 
   // Registering again with the same address just sends a sign-in link.
-  await request.post('/api/auth/register', { headers: HEADERS, data: { email, firstName: 'X', lastName: 'Y' } });
+  await request.post('/api/auth/register', { headers: HEADERS, data: { email, firstName: 'Xaver', lastName: 'Ypsilon' } });
   expect((await lastMail(request, email)).kind).toBe('login');
   // Names are required.
   const bad = await request.post('/api/auth/register', { headers: HEADERS, data: { email: uniqueEmail() } });

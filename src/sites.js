@@ -710,7 +710,7 @@ async function reviewSite(site, { notify = false } = {}) {
     try {
       const result = await review.review(siteDir(fresh.name), {
         url: siteUrl(fresh.name),
-        owner: owner ? `${owner.first_name} ${owner.last_name} <${owner.email}>` : '',
+        owner: owner ? `${owner.first_name} ${owner.last_name} <${owner.email}>${spam.checkName(owner.first_name, owner.last_name) ? ' (the name looks made up)' : ''}` : '',
         via: fresh.published_via,
         rules: fresh.spam ? spam.describe(JSON.parse(fresh.spam), 'en') : '',
       });
@@ -1092,7 +1092,7 @@ const adminSite = (row) => ({
   deletedAt: row.deleted_at,
   deletedBy: row.deleted_by,
   purgeAfter: row.purge_after,
-  owner: row.user_id ? { id: row.user_id, email: row.owner_email, firstName: row.owner_first, lastName: row.owner_last } : null,
+  owner: row.user_id ? { id: row.user_id, email: row.owner_email, firstName: row.owner_first, lastName: row.owner_last, nameFlag: spam.checkName(row.owner_first, row.owner_last) } : null,
   takenDown: Boolean(row.deleted_at && takedownFor(row.name)?.site_id === row.id),
   spam: row.spam ? JSON.parse(row.spam) : null,
   spamOk: Boolean(row.spam_ok),

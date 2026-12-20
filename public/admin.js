@@ -37,6 +37,13 @@ function button(label, action, extra = '') {
   return `<button class="btn btn-sm${extra ? ` ${extra}` : ''}" data-action="${action}">${label}</button>`;
 }
 
+// A name that looks made up: a mark with why (the name itself in the tooltip).
+function nameChip(person) {
+  const name = `${person.firstName} ${person.lastName}`.trim().replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+  const fake = person.nameFlag.level === 'fake';
+  return `<span class="chip${fake ? ' chip-danger' : ''}" title="${name}: ${t(`admin.nameWhy.${person.nameFlag.why}`)}">${t(fake ? 'admin.nameFake' : 'admin.nameSuspicious')}</span>`;
+}
+
 function statusChip(item) {
   if (!item.deletedAt) return '';
   const by = t(item.deletedBy === 'admin' ? 'admin.byAdmin' : 'admin.byUser');
@@ -119,6 +126,7 @@ function siteRow(site) {
     cell(tr, 1).innerHTML = '<span class="owner-email"></span>';
     $('span', cell(tr, 1)).textContent = site.owner.email;
     $('span', cell(tr, 1)).title = `${site.owner.firstName} ${site.owner.lastName}`.trim();
+    if (site.owner.nameFlag) cell(tr, 1).insertAdjacentHTML('beforeend', ` ${nameChip(site.owner)}`);
   } else {
     cell(tr, 1).innerHTML = `<span class="chip">${t('admin.passwordSite')}</span>`;
   }
@@ -445,6 +453,7 @@ function userRow(user) {
   tr.innerHTML = '<td><div class="owner"><div class="owner-name"><b></b></div><span class="muted small"></span></div></td><td class="num"><span></span><br><code class="muted small"></code></td><td class="num hide-sm"></td><td class="actions"></td>';
   $('b', tr).textContent = `${user.firstName} ${user.lastName}`.trim() || '';
   $('.owner-name', tr).insertAdjacentHTML('beforeend', statusChip(user));
+  if (user.nameFlag) $('.owner-name', tr).insertAdjacentHTML('beforeend', nameChip(user));
   $('.owner .muted', tr).textContent = user.email;
   $('td:nth-child(2) span', tr).textContent = formatDateTime(user.createdAt);
   $('td:nth-child(2) code', tr).textContent = user.createdIp || '';
