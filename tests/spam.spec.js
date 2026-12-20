@@ -82,6 +82,10 @@ test('a link farm waits for review, the admin is told and can clear it', async (
   await page.locator('.filter[data-for="sites"]').fill(name);
   const row = page.locator('#site-rows tr').filter({ hasText: name });
   await expect(row.locator('.spam-chip')).toHaveText('ke kontrole');
+  // One short line; what the rules found is under "Podrobnosti".
+  await expect(row.locator('.flag-text')).toHaveText('Pravidla: možný spam');
+  await row.locator('.flag-more').click();
+  await expect(row.locator('.spam-why')).toBeVisible();
   await expect(row.locator('.spam-why')).toHaveText('Pravidla: 12 odkazů na 12 cizích webů a málo textu');
   // Without an API key there is no Claude.
   await expect(row.locator('.ai-why')).toHaveCount(0);
@@ -126,7 +130,7 @@ test('the Spam tab shows statistics of flagged sites; an account opens its sites
   await expect(panel.locator('.chart .bars path.part').first()).toBeVisible();
   await expect(panel.locator('#spam-channels')).toContainText('API klíč');
   await expect(panel.locator('#spam-targets')).toContainText('partner0.example');
-  await expect(page.locator('#count-spam')).not.toHaveText('0');
+  await expect(page.locator('#count-review')).not.toHaveText('0');
   await panel.locator('[aria-pressed]', { hasText: '90 dní' }).click();
   await expect(panel.locator('[aria-pressed=true]', { hasText: '90 dní' })).toBeVisible();
 
@@ -344,7 +348,9 @@ test.describe('Claude reviews new sites', () => {
     await page.locator('#site-view [data-view=review]').click();
     await page.locator('.filter[data-for="sites"]').fill(name);
     const row = page.locator('#site-rows tr').filter({ hasText: name });
-    await expect(row.locator('.ai-why')).toHaveText('Claude: nejisté. Není jasné, k čemu web slouží.');
+    await expect(row.locator('.flag-text')).toHaveText('Claude: nejisté');
+    await row.locator('.flag-more').click();
+    await expect(row.locator('.ai-why')).toHaveText('Claude: Není jasné, k čemu web slouží.');
     await row.locator('[data-action=hide]').click();
     await page.locator('#ui-dialog .ui-area').fill('Web slouží jen k propagaci kasina.');
     await page.locator('#ui-dialog [data-ui=ok]').click();

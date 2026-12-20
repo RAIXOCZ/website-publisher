@@ -34,7 +34,7 @@ const pageUrl = (path, tab, cursor) =>
   })}`;
 
 function button(label, action, extra = '') {
-  return `<button class="btn btn-sm ${extra}" data-action="${action}">${label}</button>`;
+  return `<button class="btn btn-sm${extra ? ` ${extra}` : ''}" data-action="${action}">${label}</button>`;
 }
 
 function statusChip(item) {
@@ -69,14 +69,45 @@ const siteList = infiniteList({
     $('#stats').textContent = sitesLabel(page.total);
     claudeOn = page.claude;
     $('#review-count').textContent = page.review ? ` ${page.review}` : '';
-    $('#count-spam').textContent = page.review;
-    $('#count-spam').hidden = !page.review;
-    $('#count-spam').classList.add('count-alert');
+    $('#count-review').textContent = page.review;
+    $('#count-review').hidden = !page.review;
   },
 });
 
 // Whether Claude reviews sites (ANTHROPIC_API_KEY is set on the server).
 let claudeOn = false;
+
+// The verdict in one line, with the details under "Podrobnosti".
+function siteFlag(site) {
+  const box = document.createElement('div');
+  box.className = 'site-flag small';
+  box.innerHTML = '<p class="flag-line"><span class="flag-text"></span> <button type="button" class="link-button flag-more" aria-expanded="false"></button></p><div class="flag-details" hidden></div>';
+  const { ai } = site;
+  $('.flag-text', box).textContent = ai
+    ? `Claude: ${t(`admin.verdict.${ai.verdict}`)}${ai.categoryLabel ? `, ${ai.categoryLabel.toLowerCase()}` : ''}`
+    : `${t('admin.rules')}: ${t('admin.verdict.spamRules')}`;
+  if (ai?.verdict === 'spam') $('.flag-text', box).classList.add('flag-spam');
+  $('.flag-more', box).textContent = t('admin.details');
+  const lines = [];
+  if (ai) lines.push([`Claude: ${ai.reason || ''}`, 'ai-why']);
+  if (site.spam) lines.push([`${t('admin.rules')}: ${site.spamText}`, 'spam-why']);
+  if (ai?.ownerReason && !site.hidden) lines.push([`${t('admin.ownerWouldGet')}: ${ai.ownerReason}`, 'owner-why']);
+  for (const [text, cls] of lines) {
+    const p = document.createElement('p');
+    p.className = cls;
+    p.textContent = text;
+    $('.flag-details', box).append(p);
+  }
+  return box;
+}
+
+$('#site-rows').addEventListener('click', (e) => {
+  const more = e.target.closest('.flag-more');
+  if (!more) return;
+  const details = more.closest('.site-flag').querySelector('.flag-details');
+  details.hidden = !details.hidden;
+  more.setAttribute('aria-expanded', String(!details.hidden));
+});
 
 function siteRow(site) {
   const tr = document.createElement('tr');
@@ -98,7 +129,7 @@ function siteRow(site) {
   // Size, and below it when the site last changed.
   const size = $('.site-size', tr).children;
   size[0].textContent = `${filesLabel(site.files)}, ${formatBytes(site.bytes)}`;
-  size[1].textContent = t('chip.updated', { ago: timeAgo(site.updatedAt) });
+  size[1].textContent = timeAgo(site.updatedAt);
   size[1].title = formatDateTime(site.updatedAt);
   // An edit button and history; the rest is under "⋯", delete last.
   // "Delete permanently" is offered only once a site is deleted.
@@ -106,18 +137,9 @@ function siteRow(site) {
   if (site.takenDown) $('.site-name', tr).insertAdjacentHTML('beforeend', `<span class="chip">${t('admin.takenDownChip')}</span>`);
   if (site.toReview) $('.site-name', tr).insertAdjacentHTML('beforeend', `<span class="chip chip-danger spam-chip">${t('admin.reviewChip')}</span>`);
   if (site.hidden) $('.site-name', tr).insertAdjacentHTML('beforeend', `<span class="chip hidden-chip" title="${t(site.hiddenAuto ? 'admin.hiddenAutoTip' : 'admin.hiddenTip')}">${t(site.hiddenAuto ? 'admin.hiddenAutoChip' : 'admin.hiddenChip')}</span>`);
-  // What Claude and the rules say, for sites that are or were suspicious.
-  const notes = [];
-  if (site.ai && (site.ai.verdict !== 'legit' || site.spam || site.hidden)) notes.push([`Claude: ${t(`admin.verdict.${site.ai.verdict}`)}${site.ai.categoryLabel ? ` (${site.ai.categoryLabel})` : ''}. ${site.ai.reason || ''}`.trim(), 'ai-why']);
-  if (site.spam) notes.push([`${t('admin.rules')}: ${site.spamText}`, 'spam-why']);
-  // Claude's suggestion, while the admin still hides spam by hand.
-  if (site.toReview && !site.hidden && site.ai?.suggest === 'hide') notes.unshift([t('admin.suggestHide'), 'ai-suggest']);
-  for (const [text, cls] of notes.reverse()) {
-    const p = document.createElement('p');
-    p.className = `${cls} small`;
-    p.textContent = text;
-    $('.site-size', tr).after(p);
-  }
+  // Sites waiting for review or hidden: one short line with the verdict, the
+  // rest (Claude's words, the rules, what the owner would get) on a click.
+  if ((site.toReview || site.hidden) && !site.deletedAt && (site.ai || site.spam)) $('.site-size', tr).after(siteFlag(site));
   if (site.deletedAt) {
     const more = [[t('admin.files'), 'files'], [t('admin.history'), 'audit'], '-'];
     if (site.takenDown) more.push([t('admin.liftTakedown'), 'lift'], '-');
@@ -133,9 +155,15 @@ function siteRow(site) {
     more.push('-', [t('row.delete'), 'delete', 'btn-danger']);
     // A site waiting for review: the two decisions come first.
     // A site the check already hid: keep it hidden, or it was not spam.
+    // Claude's suggestion is the highlighted button.
+    const hideFirst = site.hidden || site.ai?.suggest === 'hide';
     actions = site.toReview
-      ? [button(t('admin.notSpam'), 'not-spam', 'btn-accent'), site.hidden ? button(t('admin.keepHidden'), 'keep-hidden') : button(t('admin.hide'), 'hide'), moreMenu(more)]
-      : [`<a class="btn btn-sm btn-accent" href="/?edit=${encodeURIComponent(site.name)}">${t('row.edit')}</a>`, moreMenu(more)];
+      ? [
+          button(t('admin.notSpam'), 'not-spam', hideFirst ? '' : 'btn-accent'),
+          site.hidden ? button(t('admin.keepHidden'), 'keep-hidden', 'btn-accent') : button(t('admin.hide'), 'hide', hideFirst ? 'btn-accent' : ''),
+          moreMenu(more),
+        ]
+      : [`<a class="btn btn-sm" href="/?edit=${encodeURIComponent(site.name)}">${t('row.edit')}</a>`, moreMenu(more)];
   }
   cell(tr, 2).innerHTML = `<div class="actions-wrap">${actions.join('')}</div>`;
   return tr;
@@ -632,7 +660,8 @@ async function loadSpam() {
     root.classList.remove('loading');
   }
   const d = spamState.data;
-  $('#count-spam').textContent = d.now;
+  $('#count-review').textContent = d.now;
+  $('#count-review').hidden = !d.now;
   $('[data-stat=now]', root).textContent = d.now.toLocaleString(LANG);
   $('[data-stat=sites]', root).textContent = d.totals.sites.toLocaleString(LANG);
   $('[data-stat=spam]', root).textContent = `${d.totals.spam.toLocaleString(LANG)} (${percent(d.totals.spam, d.totals.sites)})`;

@@ -24,10 +24,10 @@
               <div class="meter"><div id="storage-bar"></div></div>
             </div>
             <nav class="side-nav" role="tablist" aria-orientation="vertical">
-              <button type="button" role="tab" data-tab="sites" aria-selected="true"><span data-i18n="admin.tabSites">Weby</span></button>
+              <button type="button" role="tab" data-tab="sites" aria-selected="true"><span data-i18n="admin.tabSites">Weby</span> <span class="count count-alert" id="count-review" hidden>0</span></button>
               <button type="button" role="tab" data-tab="reports" aria-selected="false"><span data-i18n="admin.tabReports">Nahlášení</span> <span class="count" id="count-reports" hidden>0</span></button>
               <button type="button" role="tab" data-tab="users" aria-selected="false"><span data-i18n="admin.tabUsers">Uživatelé</span></button>
-              <button type="button" role="tab" data-tab="spam" aria-selected="false"><span data-i18n="admin.tabSpam">Spam</span> <span class="count" id="count-spam" hidden>0</span></button>
+              <button type="button" role="tab" data-tab="spam" aria-selected="false"><span data-i18n="admin.tabSpam">Spam</span></button>
               <button type="button" role="tab" data-tab="visits" aria-selected="false"><span data-i18n="stats.title">Návštěvnost</span></button>
               <button type="button" role="tab" data-tab="announce" aria-selected="false"><span data-i18n="announce.tab">Oznámení</span></button>
               <button type="button" role="tab" data-tab="whitelist" aria-selected="false"><span data-i18n="admin.tabWhitelist">IP whitelist</span></button>
@@ -164,7 +164,7 @@
               <button class="btn btn-primary" type="submit" id="announce-send"></button>
             </div>
           </form>
-          <h3 data-i18n="announce.history">Odeslaná oznámení</h3>
+          <h3 class="announce-history" data-i18n="announce.history">Odeslaná oznámení</h3>
           <div class="table-wrap">
             <table>
               <thead><tr><th data-i18n="announce.thWhen">Kdy</th><th data-i18n="announce.thWhat">Oznámení</th><th data-i18n="announce.thState">Stav</th></tr></thead>

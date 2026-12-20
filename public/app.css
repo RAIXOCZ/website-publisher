@@ -1111,8 +1111,12 @@ textarea:focus { border-color: var(--teal-2); box-shadow: 0 0 0 4px var(--ring);
 .subhead { margin: 10px 0 0; font-size: 17px; }
 
 /* Why a site is flagged as possible link spam (admin). */
-.spam-why, .ai-why { color: var(--danger); margin: 2px 0 0; }
-.ai-suggest { color: var(--text); font-weight: 600; margin: 2px 0 0; }
+.site-flag { margin: 4px 0 0; }
+.flag-line { margin: 0; color: var(--muted); }
+.flag-line .flag-spam { color: var(--danger); }
+.link-button { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.flag-details { margin: 6px 0 2px; padding-left: 10px; border-left: 2px solid var(--glass-line); max-width: 46ch; }
+.flag-details p { margin: 0 0 4px; color: var(--ink); }
 
 /* Spam statistics (admin). */
 .chart .bars path.part { fill: var(--danger-fill); }
@@ -1160,3 +1164,4 @@ textarea:focus { border-color: var(--teal-2); box-shadow: 0 0 0 4px var(--ring);
 .terms-dialog ul { margin: 0 0 20px; padding-left: 20px; line-height: 1.6; }
 .terms-dialog li + li { margin-top: 8px; }
 .terms-version { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
+.announce-history { margin: 32px 0 8px; padding-top: 24px; border-top: 1px solid var(--glass-line); }
