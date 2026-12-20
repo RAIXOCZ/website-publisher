@@ -149,7 +149,7 @@ function siteRow(site) {
   else {
     const more = [[t('admin.files'), 'files'], [t('admin.history'), 'audit'], '-'];
     if (claudeOn) more.push([t('admin.askClaude'), 'review']);
-    if (!site.toReview) more.push(site.hidden ? [t('admin.unhide'), 'unhide'] : [t('admin.hide'), 'hide']);
+    if (!site.toReview && !site.hidden) more.push([t('admin.hide'), 'hide']);
     more.push([t('row.rename'), 'rename']);
     if (!site.owner) more.push([t('row.newPw'), 'password']);
     more.push('-', [t('row.delete'), 'delete', 'btn-danger']);
@@ -163,7 +163,9 @@ function siteRow(site) {
           site.hidden ? button(t('admin.keepHidden'), 'keep-hidden', 'btn-accent') : button(t('admin.hide'), 'hide', hideFirst ? 'btn-accent' : ''),
           moreMenu(more),
         ]
-      : [`<a class="btn btn-sm" href="/?edit=${encodeURIComponent(site.name)}">${t('row.edit')}</a>`, moreMenu(more)];
+      : site.hidden
+        ? [button(t('admin.unhide'), 'unhide'), moreMenu([[t('row.edit'), 'edit'], ...more])]
+        : [`<a class="btn btn-sm" href="/?edit=${encodeURIComponent(site.name)}">${t('row.edit')}</a>`, moreMenu(more)];
   }
   cell(tr, 2).innerHTML = `<div class="actions-wrap">${actions.join('')}</div>`;
   return tr;
@@ -216,6 +218,8 @@ $('#site-rows').addEventListener('click', async (e) => {
       if (reason === null) return;
       await api(`/admin/sites/${site.id}/hide`, { method: 'POST', json: { reason } });
       toast(t('admin.hidden', { name }));
+    } else if (el.dataset.action === 'edit') {
+      location.href = `/?edit=${encodeURIComponent(name)}`;
     } else if (el.dataset.action === 'keep-hidden') {
       await api(`/admin/sites/${site.id}/hide`, { method: 'POST', json: {} });
       toast(t('admin.keptHidden', { name }));
@@ -271,16 +275,17 @@ function reportRow(report) {
   const tr = document.createElement('tr');
   tr.dataset.id = report.id;
   if (report.status === 'closed') tr.classList.add('dim');
-  tr.innerHTML = '<td><div class="site-name"><span></span> <span class="chip"></span></div><a class="site-url" target="_blank" rel="noopener noreferrer"></a><p class="muted small report-when"></p><p class="report-text"></p></td><td></td><td class="actions"></td>';
-  $('.site-name span', tr).textContent = report.site?.name || report.siteName || t('admin.noSite');
+  // The reported site (a link to it), what for, then the reporter's words.
+  tr.innerHTML = '<td><div class="site-name"><a class="site-link" target="_blank" rel="noopener noreferrer"><span></span></a> <span class="chip"></span></div><p class="muted small report-when"></p><p class="report-text"></p></td><td></td><td class="actions"></td>';
+  $('.site-name span', tr).textContent = report.site?.name || report.siteName || report.url || t('admin.noSite');
+  // Only web addresses become links; anything else stays text.
+  if (/^https?:\/\//i.test(report.url) && !report.site?.deletedAt) $('.site-link', tr).href = report.url;
+  $('.site-link', tr).title = report.url || '';
   $('.site-name .chip', tr).textContent = t(`report.cat.${report.category}`);
   if (report.category === 'csam' || report.category === 'phishing' || report.category === 'malware') $('.site-name .chip', tr).classList.add('chip-danger');
   if (report.site?.deletedAt) $('.site-name', tr).insertAdjacentHTML('beforeend', `<span class="chip chip-danger">${t('admin.deletedChip')}</span>`);
   if (report.status === 'closed') $('.site-name', tr).insertAdjacentHTML('beforeend', `<span class="chip">${t('admin.reportClosed')}</span>`);
-  $('.site-url', tr).textContent = report.url;
-  // Only web addresses become links; anything else stays text.
-  if (/^https?:\/\//i.test(report.url)) $('.site-url', tr).href = report.url;
-  $('.report-when', tr).textContent = `#${report.id} · ${formatDateTime(report.createdAt)}`;
+  $('.report-when', tr).textContent = `#${report.id}, ${formatDateTime(report.createdAt)}`;
   $('.report-text', tr).textContent = report.explanation + (report.resolution ? `\n\n→ ${report.resolution}` : '');
   if (report.reporterEmail) {
     cell(tr, 1).innerHTML = '<div class="owner"><b></b><span class="muted small"></span><code class="muted small"></code></div>';
@@ -290,14 +295,14 @@ function reportRow(report) {
     cell(tr, 1).innerHTML = `<div class="owner"><span class="muted">${t('admin.anonymous')}</span><code class="muted small"></code></div>`;
   }
   $('code', cell(tr, 1)).textContent = report.ip || '';
+  // One button to handle the report; the rest, the deleting ones last, under "⋯".
   const actions = [];
   if (report.site?.takenDown) $('.site-name', tr).insertAdjacentHTML('beforeend', `<span class="chip">${t('admin.takenDownChip')}</span>`);
-  if (report.site && !report.site.deletedAt) actions.push(button(t('admin.takedown'), 'take-down', 'btn-danger'));
   if (report.status === 'open') actions.push(button(t('admin.reportClose'), 'close', 'btn-accent'));
-  if (report.site) actions.push(button(t('admin.files'), 'files'));
   const more = [];
+  if (report.site) more.push([t('admin.files'), 'files']);
   if (report.status === 'closed') more.push([t('admin.reportReopen'), 'reopen']);
-  if (report.site && !report.site.deletedAt) more.push([t('admin.deleteOnly'), 'delete-site', 'btn-danger']);
+  if (report.site && !report.site.deletedAt) more.push('-', [t('admin.takedown'), 'take-down', 'btn-danger'], [t('admin.deleteOnly'), 'delete-site', 'btn-danger']);
   if (more.length) actions.push(moreMenu(more));
   cell(tr, 2).innerHTML = `<div class="actions-wrap">${actions.join('')}</div>`;
   return tr;

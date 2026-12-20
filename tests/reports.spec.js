@@ -1,6 +1,6 @@
 // @ts-check
 const { test, expect } = require('./test');
-const { ADMIN_EMAIL, HEADERS, unique, uniqueEmail, createAccount, lastMail, signInAsAdmin } = require('./helpers');
+const { ADMIN_EMAIL, HEADERS, unique, uniqueEmail, createAccount, lastMail, signInAsAdmin, rowAction } = require('./helpers');
 
 // A site owned by a fresh account (created through its own request context).
 async function ownedSite(playwright) {
@@ -95,7 +95,7 @@ test('the admin sees reports, browses the files, and tells the reporter the deci
   await expect(row.locator('.site-name')).toContainText('Malware nebo škodlivý software');
   await expect(row).toContainText(email);
 
-  await row.locator('[data-action=files]').click();
+  await rowAction(row, 'files');
   await expect(page.locator('#files-content pre')).toHaveText('<h1>Bank login</h1>');
   await page.locator('#files-close').click();
 
@@ -125,7 +125,7 @@ test('the admin removes a reported site: its address says why and the name stays
   await signInAsAdmin(page);
   await page.goto('/admin#reports');
   const row = page.locator(`#report-rows tr[data-id="${id}"]`);
-  await row.locator('[data-action=take-down]').click();
+  await rowAction(row, 'take-down');
   const dialog = page.locator('#takedown-dialog');
   await expect(dialog.locator('h2')).toHaveText(`Odstranit web ${site}`);
   await dialog.locator('[name=reasonCs]').fill('Phishing: napodobovala přihlášení do banky.');

@@ -8,16 +8,16 @@ const config = require('./config');
 const sites = require('./sites');
 const { one, all, run, now, encodeCursor, decodeCursor, pageSize } = require('./db');
 
-const CATEGORIES = ['phishing', 'malware', 'csam', 'copyright', 'hate', 'privacy', 'other'];
+const CATEGORIES = ['spam', 'phishing', 'malware', 'csam', 'copyright', 'hate', 'privacy', 'other'];
 // For e-mails; the page has the same labels in public/i18n.js.
 const CATEGORY_LABELS = {
   cs: {
-    phishing: 'phishing nebo podvod', malware: 'malware nebo škodlivý software', csam: 'sexuální zneužívání dětí',
+    spam: 'spam nebo web jen kvůli odkazům', phishing: 'phishing nebo podvod', malware: 'malware nebo škodlivý software', csam: 'sexuální zneužívání dětí',
     copyright: 'porušení autorských práv nebo ochranné známky', hate: 'násilí, nenávist nebo terorismus',
     privacy: 'osobní údaje, pomluva nebo obtěžování', other: 'jiné porušení zákona nebo podmínek',
   },
   en: {
-    phishing: 'phishing or fraud', malware: 'malware or harmful software', csam: 'child sexual abuse',
+    spam: 'spam or a site only for links', phishing: 'phishing or fraud', malware: 'malware or harmful software', csam: 'child sexual abuse',
     copyright: 'copyright or trademark infringement', hate: 'violence, hatred or terrorism',
     privacy: 'personal data, defamation or harassment', other: 'other breach of the law or the terms',
   },
