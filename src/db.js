@@ -46,6 +46,30 @@ CREATE UNIQUE INDEX IF NOT EXISTS sites_name_active ON sites(name) WHERE deleted
 CREATE INDEX IF NOT EXISTS sites_updated ON sites(updated_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS sites_user ON sites(user_id, updated_at DESC, id DESC);
 
+-- Every e-mail sent, and the ones waiting to be sent (Resend's limits):
+-- status is queued, sent, failed (will not be tried again) or expired (its
+-- link ran out while it waited). E-mails with a sign-in or confirmation
+-- link lose their text once sent; announcements keep only a reference.
+CREATE TABLE IF NOT EXISTS emails (
+  id INTEGER PRIMARY KEY,
+  to_addr TEXT NOT NULL,
+  user_id INTEGER,
+  kind TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  body_text TEXT,
+  body_html TEXT,
+  announcement_id INTEGER,
+  status TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  error TEXT,
+  created_at TEXT NOT NULL,
+  next_at TEXT,
+  expires_at TEXT,
+  sent_at TEXT
+);
+CREATE INDEX IF NOT EXISTS emails_queue ON emails(status, next_at);
+CREATE INDEX IF NOT EXISTS emails_to ON emails(to_addr);
+
 -- One-time links sent by e-mail (login, publish confirmation, account deletion).
 CREATE TABLE IF NOT EXISTS email_tokens (
   hash TEXT PRIMARY KEY,

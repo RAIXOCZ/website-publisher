@@ -52,6 +52,7 @@ Sites that existed before accounts were introduced are moved to the `ADMIN_EMAIL
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `RESEND_API_KEY` | empty | API key of [Resend](https://resend.com) (free tier: 3,000 e-mails a month). Without it no e-mails are sent, so nobody outside the IP whitelist can publish or sign in. |
+| `MAIL_QUEUE_SECONDS` | `15` | How often e-mails waiting in the queue (Resend over its rate limit or daily quota, or unreachable) are tried again. Every e-mail is listed in the admin panel under *E-maily*. |
 | `MAIL_FROM` | `freepages.dev <accounts@SITE_DOMAIN>` | Sender; must be on a domain verified in Resend. |
 | `ADMIN_EMAIL` | `martin@balcar.me` | The administrator account (name from `ADMIN_FIRST_NAME`/`ADMIN_LAST_NAME`, default Martin Balcar). Created on start; it signs in on `/ucet` by e-mail link, then `/admin` is available, and owns the sites published before accounts existed. Changing it moves the admin role (and, if the new address has no account yet, the old admin account) to the new address. API tokens never get admin rights. |
 | `RETENTION_DAYS` | `90` | How long deleted sites and accounts are kept before they are purged. |

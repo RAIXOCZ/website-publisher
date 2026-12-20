@@ -6,6 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const config = require('./config');
+const { one, all, run, now } = require('./db');
 
 const outbox = [];
 
@@ -386,25 +387,234 @@ function measureParams({ measure, params = {}, automated = false, reason }) {
   return { lang: 'cs', params: one('cs', cs), paramsEn: one('en', en) };
 }
 
-async function send({ to, lang = 'cs', kind, params = {}, paramsEn = null }) {
+/* ---------- sending, with a queue ----------
+   Every e-mail is stored in the emails table first. It goes out right away
+   when Resend takes it; when Resend is over its limits or unreachable, it
+   waits in the queue and is tried again (queueTick). */
+
+// E-mails with a sign-in or confirmation link: their text is not kept once
+// sent, and they are not worth sending after the link ran out.
+const LINK_KINDS = new Set(['login', 'register', 'publish', 'deleteAccount', 'oauth', 'oauthRegister']);
+const lifetime = (kind, params) =>
+  !LINK_KINDS.has(kind) ? 3 * 24 * 3600_000
+    : params.minutes ? params.minutes * 60_000
+      : params.hours ? params.hours * 3600_000
+        : config.LINK_MINUTES * 60_000;
+const at = (ms) => new Date(Date.now() + ms).toISOString();
+// Resend's daily quota renews at midnight UTC.
+const tomorrow = () => {
+  const d = new Date();
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1, 0, 10)).toISOString();
+};
+// Out of e-mails for the day or month: nothing is tried before this.
+let pausedUntil = '';
+
+async function resend(path, payload, headers = {}) {
+  const res = await fetch(`${config.RESEND_API_URL}${path}`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${config.RESEND_API_KEY}`, 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify(payload),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(`Resend responded ${res.status}: ${body.message || ''}`);
+    err.status = res.status;
+    err.code = body.name || '';
+    throw err;
+  }
+  return body;
+}
+
+// When to try a failed e-mail again, or null when trying again cannot help
+// (a bad address, a refused sender).
+function retryAt(err, attempts) {
+  if (err.code === 'daily_quota_exceeded') return { at: tomorrow(), pause: true };
+  if (err.code === 'monthly_quota_exceeded') return { at: at(6 * 3600_000), pause: true };
+  if (err.status === 429) return { at: at(2000 * 2 ** Math.min(attempts, 5)) };
+  if (!err.status || err.status >= 500) return { at: at(Math.min(3600_000, 60_000 * 2 ** Math.min(attempts, 6))) };
+  return null;
+}
+
+const keepText = (row) => !LINK_KINDS.has(row.kind);
+function finish(row, status, error = null) {
+  run(
+    `UPDATE emails SET status = ?, error = ?, next_at = NULL, sent_at = ?,
+       body_text = CASE WHEN ? THEN body_text END, body_html = CASE WHEN ? THEN body_html END WHERE id = ?`,
+    status, error, status === 'sent' ? now() : null, keepText(row) ? 1 : 0, keepText(row) ? 1 : 0, row.id,
+  );
+}
+
+// Tries to send one stored e-mail: 'sent', 'queued' (tried again later) or
+// throws for good (status failed).
+async function deliver(row) {
+  run('UPDATE emails SET attempts = attempts + 1 WHERE id = ?', row.id);
+  try {
+    await resend('/emails', { from: config.MAIL_FROM, to: [row.to_addr], reply_to: config.ABUSE_EMAIL, subject: row.subject, text: row.body_text, html: row.body_html });
+  } catch (err) {
+    const retry = retryAt(err, row.attempts);
+    const error = String(err.code || err.message).slice(0, 300);
+    if (retry && retry.at < row.expires_at) {
+      if (retry.pause) pausedUntil = retry.at;
+      run('UPDATE emails SET next_at = ?, error = ? WHERE id = ?', retry.at, error, row.id);
+      console.error(`[mail] ${row.kind} e-mail ${row.id} waits until ${retry.at}: ${err.message}`);
+      return 'queued';
+    }
+    finish(row, retry ? 'expired' : 'failed', error);
+    throw err;
+  }
+  finish(row, 'sent');
+  return 'sent';
+}
+
+/**
+ * Sends an e-mail (see render). Resolves with 'sent' or 'queued' (Resend is
+ * over its limits or unreachable: it goes out later); rejects when it cannot
+ * be sent at all.
+ */
+async function send({ to, lang = 'cs', kind, params = {}, paramsEn = null, userId = null }) {
   const message = { to, kind, lang, ...render(lang, kind, params, paramsEn) };
+  const store = (status, error = null) =>
+    Number(run(
+      `INSERT INTO emails (to_addr, user_id, kind, subject, body_text, body_html, status, error, created_at, next_at, expires_at, sent_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      to, userId, kind, message.subject,
+      status === 'queued' || !LINK_KINDS.has(kind) ? message.text : null,
+      status === 'queued' || !LINK_KINDS.has(kind) ? message.html : null,
+      status, error, now(), status === 'queued' ? at(60_000) : null, at(lifetime(kind, params)), status === 'sent' ? now() : null,
+    ).lastInsertRowid);
   if (!config.RESEND_API_KEY) {
     if (config.MAIL_DEV_OUTBOX) {
       outbox.push({ ...message, params, paramsEn, at: new Date().toISOString() });
     } else if (config.SECURE_COOKIE) {
       // Production without e-mail: never put addresses or working links in the log.
       console.error(`[mail] RESEND_API_KEY is not set, a "${kind}" e-mail was not sent`);
+      store('failed', 'RESEND_API_KEY is not set');
+      return 'failed';
     } else {
       console.log(`[mail] ${kind} → ${to}: ${params.link || ''}`);
     }
-    return;
+    store('sent');
+    return 'sent';
   }
-  const res = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${config.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ from: config.MAIL_FROM, to: [to], reply_to: config.ABUSE_EMAIL, subject: message.subject, text: message.text, html: message.html }),
-  });
-  if (!res.ok) throw new Error(`Resend responded ${res.status}: ${await res.text()}`);
+  const id = store('queued');
+  // While the quota is used up, it only joins the queue.
+  if (pausedUntil > now()) {
+    run('UPDATE emails SET next_at = ? WHERE id = ?', pausedUntil, id);
+    return 'queued';
+  }
+  return deliver(one('SELECT * FROM emails WHERE id = ?', id));
+}
+
+/** Tries the queued e-mails whose time has come, oldest first. */
+let tick = null;
+function queueTick() {
+  if (tick) return tick;
+  tick = (async () => {
+    const t = now();
+    // A link that ran out while waiting is not sent any more.
+    for (const row of all("SELECT id, kind FROM emails WHERE status = 'queued' AND expires_at < ?", t)) finish(row, 'expired', 'expired');
+    if (!config.RESEND_API_KEY || pausedUntil > t) return;
+    for (const row of all("SELECT * FROM emails WHERE status = 'queued' AND next_at <= ? ORDER BY id LIMIT 50", t)) {
+      if (pausedUntil > now()) break;
+      await deliver(row).catch(() => {});
+      // Resend takes a few requests a second.
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
+  })()
+    .catch((err) => console.error('mail queue failed:', err))
+    .finally(() => (tick = null));
+  return tick;
+}
+
+/** Tries a queued or failed e-mail again now (from the admin panel). */
+async function retry(id) {
+  const row = one('SELECT * FROM emails WHERE id = ?', id);
+  if (!row || !['queued', 'failed'].includes(row.status) || !row.body_html) return null;
+  const paused = pausedUntil;
+  pausedUntil = '';
+  run("UPDATE emails SET status = 'queued', next_at = ?, expires_at = MAX(expires_at, ?) WHERE id = ?", at(60_000), at(3600_000), id);
+  if (!config.RESEND_API_KEY) {
+    finish(row, 'sent');
+    return 'sent';
+  }
+  const result = await deliver(one('SELECT * FROM emails WHERE id = ?', id)).catch(() => 'failed');
+  // It went out: the quota is not used up after all, so what waited for it goes too.
+  if (result === 'sent' && paused) {
+    run("UPDATE emails SET next_at = ? WHERE status = 'queued' AND next_at = ?", now(), paused);
+    queueTick();
+  }
+  return result;
+}
+
+function initQueue() {
+  queueTick();
+  setInterval(queueTick, config.MAIL_QUEUE_SECONDS * 1000).unref();
+}
+
+/* ---------- the admin's list of e-mails ---------- */
+
+function publicEmail(row) {
+  return {
+    id: row.id, to: row.to_addr, userId: row.user_id, kind: row.kind, subject: row.subject, status: row.status,
+    attempts: row.attempts, error: row.error, createdAt: row.created_at, nextAt: row.next_at, sentAt: row.sent_at,
+    // Whether the text can be shown (not for sign-in links once sent).
+    viewable: Boolean(row.body_html || row.announcement_id),
+  };
+}
+
+function listPage({ q = '', status = 'all', cursor = null, limit = 50 } = {}) {
+  const { decodeCursor, encodeCursor, likeContains, pageSize } = require('./db');
+  const where = ['1 = 1'];
+  const args = [];
+  if (status === 'queued') where.push("status = 'queued'");
+  else if (status === 'failed') where.push("status IN ('failed', 'expired')");
+  const term = String(q || '').trim().toLowerCase();
+  if (term) {
+    const like = likeContains(term);
+    where.push("(lower(to_addr) LIKE ? ESCAPE '\\' OR lower(subject) LIKE ? ESCAPE '\\')");
+    args.push(like, like);
+  }
+  const filter = where.join(' AND ');
+  const before = decodeCursor(cursor);
+  const size = pageSize(limit);
+  const rows = all(
+    `SELECT id, to_addr, user_id, kind, subject, status, attempts, error, created_at, next_at, sent_at, announcement_id, body_html IS NOT NULL AS body_html
+     FROM emails WHERE ${filter} ${before ? 'AND id < ?' : ''} ORDER BY id DESC LIMIT ?`,
+    ...args, ...(before ? [before] : []), size + 1,
+  );
+  const page = rows.slice(0, size);
+  return {
+    items: page.map(publicEmail),
+    next: rows.length > size ? encodeCursor(page.at(-1).id) : null,
+    total: one(`SELECT COUNT(*) AS n FROM emails WHERE ${filter}`, ...args).n,
+    queued: one("SELECT COUNT(*) AS n FROM emails WHERE status = 'queued'").n,
+    failed: one("SELECT COUNT(*) AS n FROM emails WHERE status IN ('failed', 'expired') AND created_at > ?", at(-7 * 24 * 3600_000)).n,
+    pausedUntil: pausedUntil > now() ? pausedUntil : null,
+  };
+}
+
+/** The HTML of a stored e-mail, for the admin to look at, or null. */
+function emailHtml(id) {
+  const row = one('SELECT body_html, announcement_id FROM emails WHERE id = ?', id);
+  if (row?.body_html) return row.body_html;
+  const a = row?.announcement_id && one('SELECT * FROM announcements WHERE id = ?', row.announcement_id);
+  return a ? renderAnnouncement(a).html : null;
+}
+
+/** Records e-mails sent in a batch (announcements), without their text. */
+function recordBatch(messages, { announcementId, failed = new Map() }) {
+  const t = now();
+  for (const [i, m] of messages.entries()) {
+    run(
+      'INSERT INTO emails (to_addr, user_id, kind, subject, announcement_id, status, attempts, error, created_at, sent_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)',
+      m.to, m.userId ?? null, m.kind, m.subject, announcementId, failed.has(i) ? 'failed' : 'sent', failed.has(i) ? String(failed.get(i)).slice(0, 300) : null, t, failed.has(i) ? null : t,
+    );
+  }
+}
+
+/** Old entries go after RETENTION_DAYS; a purged account's ones with it. */
+function cleanup() {
+  run("DELETE FROM emails WHERE created_at < ? AND status != 'queued'", at(-config.RETENTION_DAYS * 24 * 3600_000));
 }
 
 /**
@@ -482,25 +692,13 @@ async function sendBatch(messages, { key } = {}) {
     else console.log(`[mail] ${messages.length} × ${messages[0]?.kind} not sent (RESEND_API_KEY is not set)`);
     return [];
   }
-  const res = await fetch('https://api.resend.com/emails/batch', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${config.RESEND_API_KEY}`,
-      'Content-Type': 'application/json',
-      // One bad address does not stop the others.
-      'x-batch-validation': 'permissive',
-      ...(key ? { 'Idempotency-Key': key } : {}),
-    },
-    body: JSON.stringify(messages.map((m) => ({ from: config.MAIL_FROM, to: [m.to], reply_to: config.ABUSE_EMAIL, subject: m.subject, text: m.text, html: m.html }))),
-  });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const err = new Error(`Resend responded ${res.status}: ${body.message || ''}`);
-    err.status = res.status;
-    err.code = body.name || '';
-    throw err;
-  }
+  const body = await resend(
+    '/emails/batch',
+    messages.map((m) => ({ from: config.MAIL_FROM, to: [m.to], reply_to: config.ABUSE_EMAIL, subject: m.subject, text: m.text, html: m.html })),
+    // One bad address does not stop the others.
+    { 'x-batch-validation': 'permissive', ...(key ? { 'Idempotency-Key': key } : {}) },
+  );
   return Array.isArray(body.errors) ? body.errors : [];
 }
 
-module.exports = { automationText, measureParams, send, sendBatch, renderAnnouncement, outbox, measureText, render };
+module.exports = { automationText, measureParams, send, sendBatch, renderAnnouncement, outbox, measureText, render, initQueue, queueTick, retry, listPage, emailHtml, recordBatch, cleanup, LINK_KINDS };

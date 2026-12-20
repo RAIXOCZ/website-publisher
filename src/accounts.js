@@ -283,6 +283,7 @@ async function purgeUser(userId) {
     run('DELETE FROM sessions WHERE user_id = ?', userId);
     run('DELETE FROM email_tokens WHERE user_id = ? OR (email = ? AND created_at <= ?)', userId, user.email, until);
     run('DELETE FROM previews WHERE user_id = ?', userId);
+    run('DELETE FROM emails WHERE user_id = ? OR (to_addr = ? AND created_at <= ?)', userId, user.email, until);
     run('DELETE FROM users WHERE id = ?', userId);
   });
   return true;

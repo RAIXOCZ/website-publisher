@@ -269,7 +269,7 @@ setInterval(() => {
 }, 60_000).unref();
 
 async function sendMail(req, { to, kind, params, paramsEn = null, lang = null, userId = null }) {
-  await mail.send({ to, kind, params, paramsEn, lang: lang || langOf(req) });
+  await mail.send({ to, kind, params, paramsEn, userId, lang: lang || langOf(req) });
   accounts.audit('email.sent', { userId, ip: ipOf(req), detail: { to, kind } });
 }
 
@@ -843,6 +843,23 @@ admin.post('/sites/:id/review', async (req, res) => {
   if (!after?.ai_checked_at || after.ai_checked_at === site.ai_checked_at) return fail(req, res, 502, 'reviewFailed');
   res.json({ verdict: after.ai_verdict, reason: after.ai_reason });
 });
+// Every e-mail sent, and the ones waiting in the queue (mail.js).
+admin.get('/emails', (req, res) => {
+  const status = ['queued', 'failed'].includes(req.query.status) ? req.query.status : 'all';
+  res.json(mail.listPage({ status, ...listQuery(req) }));
+});
+admin.post('/emails/:id/retry', async (req, res) => {
+  const result = await mail.retry(Number(req.params.id));
+  if (!result) return fail(req, res, 404, 'notFound');
+  accounts.audit('admin.email_retry', { ip: ipOf(req), detail: { email: Number(req.params.id) } });
+  res.json({ status: result });
+});
+// An e-mail as its recipient sees it, in a new tab (its own policy, as the preview below).
+admin.get('/emails/:id/view', (req, res) => {
+  const html = mail.emailHtml(Number(req.params.id));
+  if (!html) return fail(req, res, 404, 'notFound');
+  sendEmailPage(res, html);
+});
 // Announcements to every account: a change of the terms or a general notice.
 admin.get('/announcements', (req, res) => res.json({ items: announce.list(), recipients: announce.recipientCount(), termsVersions: announce.termsVersions() }));
 const announceFail = (req, res, err) => {
@@ -868,14 +885,17 @@ admin.post('/announcements/preview', (req, res) => {
 admin.get('/announcements/preview/:id', (req, res) => {
   const preview = previews.get(req.params.id);
   if (!preview || preview.expires < Date.now()) return fail(req, res, 404, 'notFound');
+  sendEmailPage(res, preview.html);
+});
+function sendEmailPage(res, html) {
   res.set({
     'Content-Security-Policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:",
     'X-Content-Type-Options': 'nosniff',
     'Cache-Control': 'no-store',
     'Content-Type': 'text/html; charset=utf-8',
   });
-  res.send(preview.html);
-});
+  res.send(html);
+}
 admin.post('/announcements', (req, res) => {
   try {
     const body = req.body || {};
@@ -1097,6 +1117,7 @@ app.use((err, req, res, _next) => {
 db.open();
 sites.init().then(() => {
   announce.init();
+  mail.initQueue();
   const housekeeping = () =>
     accounts
       .cleanup()
@@ -1104,6 +1125,7 @@ sites.init().then(() => {
       .then(() => oauth.cleanup())
       .then(() => sites.cleanupUploads())
       .then(() => reports.cleanup())
+      .then(() => mail.cleanup())
       .catch((err) => console.error('cleanup failed:', err));
   housekeeping();
   setInterval(housekeeping, 60_000).unref();

@@ -675,7 +675,7 @@ function applyVerdict(before, after) {
     const owner = after.user_id ? accounts.userById(after.user_id) : null;
     if (owner && !owner.deleted_at) {
       mail
-        .send({ to: owner.email, kind: 'measure', ...mail.measureParams({ measure: 'siteHidden', params: { name: after.name }, automated: 'auto', reason }) })
+        .send({ to: owner.email, userId: owner.id, kind: 'measure', ...mail.measureParams({ measure: 'siteHidden', params: { name: after.name }, automated: 'auto', reason }) })
         .catch((err) => console.error('measure e-mail failed:', err.message));
       accounts.audit('email.sent', { userId: owner.id, detail: { to: owner.email, kind: 'measure' } });
     }

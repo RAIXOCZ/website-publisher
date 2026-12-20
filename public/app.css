@@ -983,6 +983,8 @@ textarea:focus { border-color: var(--teal-2); box-shadow: 0 0 0 4px var(--ring);
 .report-check input { margin-top: 3px; }
 .report-when { margin: 2px 0 0; }
 .report-text { white-space: pre-line; overflow-wrap: anywhere; margin: 6px 0 0; font-size: 14px; }
+.email-subject, .email-note { margin: 2px 0 0; overflow-wrap: anywhere; }
+#emails-paused { margin: 0 0 12px; }
 @media (max-width: 640px) { .report { padding: 20px; } .report .row { flex-wrap: wrap; } }
 .takedown-dialog { width: min(560px, calc(100vw - 32px)); }
 .takedown-dialog h2 { margin: 0 0 8px; font-size: 22px; }

@@ -164,6 +164,7 @@ function sendPending() {
           { key: `announcement-${a.id}-${batch[0].user_id}-${batch.length}` },
         );
         const bad = new Map(failed.map((f) => [f.index, f.message || 'failed']));
+        mail.recordBatch(batch.map((r) => ({ to: r.email, userId: r.user_id, kind: 'announcement', subject: message.subject })), { announcementId: a.id, failed: bad });
         const t = now();
         transaction(() => {
           batch.forEach((r, i) => {

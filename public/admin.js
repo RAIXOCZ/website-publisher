@@ -19,7 +19,7 @@ async function load() {
     throw err;
   }
   renderWhitelist();
-  await Promise.all([siteList.reset(), userList.reset(), reportList.reset()]);
+  await Promise.all([siteList.reset(), userList.reset(), reportList.reset(), emailList.reset()]);
 }
 
 const cell = (tr, i) => tr.children[i];
@@ -359,6 +359,70 @@ function askTakedown(name) {
       const reasonCs = form.reasonCs.value.trim();
       resolve(dialog.returnValue === 'ok' && reasonCs ? { reasonCs, reasonEn: form.reasonEn.value.trim() } : null);
     }, { once: true });
+  });
+}
+
+/* ---------- e-mails ---------- */
+
+let emailView = 'all';
+const emailList = infiniteList({
+  list: $('#email-rows'),
+  after: $('#email-rows').closest('.table-wrap'),
+  empty: $('#emails-empty'),
+  load: (cursor) => api(`/admin/emails?${new URLSearchParams({ q: query('emails'), status: emailView, ...(cursor ? { cursor } : {}) })}`),
+  render: emailRow,
+  onPage: (page) => {
+    $('#count-emails').textContent = page.queued;
+    $('#count-emails').hidden = !page.queued;
+    $('#count-email-queued').textContent = page.queued;
+    $('#count-email-queued').hidden = !page.queued;
+    $('#emails-total').textContent = t('emails.total', { n: page.total.toLocaleString(LANG) });
+    $('#emails-paused').hidden = !page.pausedUntil;
+    if (page.pausedUntil) $('#emails-paused').textContent = t('emails.paused', { time: formatDateTime(page.pausedUntil) });
+  },
+});
+
+function emailRow(email) {
+  const tr = document.createElement('tr');
+  tr.dataset.id = email.id;
+  tr.innerHTML = '<td><div class="site-name"><b></b> <span class="chip"></span></div><p class="muted small email-subject"></p></td><td class="num"><span></span><p class="muted small email-note"></p></td><td class="actions"></td>';
+  $('b', tr).textContent = email.to;
+  $('.chip', tr).textContent = t(`emails.kind.${email.kind}`);
+  if (email.status !== 'sent') {
+    $('.site-name', tr).insertAdjacentHTML('beforeend', `<span class="chip${email.status === 'queued' ? '' : ' chip-danger'}"></span>`);
+    $('.site-name .chip:last-child', tr).textContent = t(`emails.status.${email.status}`);
+  }
+  $('.email-subject', tr).textContent = email.subject;
+  $('td:nth-child(2) span', tr).textContent = formatDateTime(email.sentAt || email.createdAt);
+  const note = email.status === 'queued' && email.nextAt ? t('emails.nextTry', { time: formatDateTime(email.nextAt) })
+    : email.status !== 'sent' && email.error ? email.error
+      : !email.viewable ? t('emails.noText') : '';
+  $('.email-note', tr).textContent = note;
+  const actions = [];
+  if (email.viewable) actions.push(button(t('emails.view'), 'view'));
+  if (['queued', 'failed'].includes(email.status) && email.viewable && email.kind !== 'announcement') actions.push(button(t('emails.retry'), 'retry', 'btn-accent'));
+  cell(tr, 2).innerHTML = `<div class="actions-wrap">${actions.join('')}</div>`;
+  return tr;
+}
+
+$('#email-rows').addEventListener('click', async (e) => {
+  const el = e.target.closest('button[data-action]');
+  if (!el) return;
+  const id = Number(el.closest('tr').dataset.id);
+  if (el.dataset.action === 'view') return window.open(`/api/admin/emails/${id}/view`, '_blank');
+  try {
+    const { status } = await api(`/admin/emails/${id}/retry`, { method: 'POST' });
+    toast(t(`emails.retried.${status}`));
+    await emailList.reset();
+  } catch (err) {
+    uiError(err);
+  }
+});
+for (const b of $('#email-view').children) {
+  b.addEventListener('click', () => {
+    emailView = b.dataset.view;
+    for (const x of $('#email-view').children) x.setAttribute('aria-pressed', String(x === b));
+    emailList.reset();
   });
 }
 
@@ -930,6 +994,7 @@ function showTab(tab, sub = tab === 'review' ? reviewSub : null) {
   currentTab = tab;
   if (tab === 'review') reviewSub = sub;
   if (tab === 'announce') loadAnnouncements().catch(uiError);
+  if (tab === 'emails') emailList.reset();
   if (tab === 'visits') {
     if (visits) visits.reload();
     else visits = statsPanel($('#visits'), { endpoint: '/admin/stats', sites: '/admin/sites', siteCount: data.activeSites });
@@ -953,7 +1018,7 @@ function showTab(tab, sub = tab === 'review' ? reviewSub : null) {
 }
 for (const el of document.querySelectorAll('[role=tab]')) el.addEventListener('click', () => showTab(el.dataset.tab));
 for (const b of $('#review-view').children) b.addEventListener('click', () => showTab('review', b.dataset.sub));
-const lists = { sites: siteList, users: userList };
+const lists = { sites: siteList, users: userList, emails: emailList };
 for (const el of document.querySelectorAll('.filter')) el.addEventListener('input', debounce(() => lists[el.dataset.for].reset()));
 for (const b of $('#site-view').children) b.addEventListener('click', () => setSiteView(b.dataset.view));
 $('#show-deleted-users').addEventListener('change', () => userList.reset());
@@ -961,6 +1026,7 @@ $('#show-closed-reports').addEventListener('change', () => reportList.reset());
 // The link in the e-mail about a new report opens its tab.
 if (location.hash === '#reports') showTab('review', 'reports');
 if (location.hash === '#review') showTab('review', 'sites');
+if (location.hash === '#emails') showTab('emails');
 
 $('#logout').addEventListener('click', async () => {
   await api('/auth/logout', { method: 'POST' });

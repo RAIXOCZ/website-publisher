@@ -4,7 +4,7 @@ const { defineConfig, devices } = require('@playwright/test');
 // Three servers: path-style URLs (localhost:4317/<name>/) for the browser tests,
 // per-site subdomains (<name>.pub.test on :4318) for host-routing tests, and
 // one where this machine is on the IP whitelist (password sites, :4319), and
-// one with tiny storage limits and Claude reviewing sites (:4320), and one with Cloudflare Turnstile (:4321).
+// one with tiny storage limits and Claude reviewing sites (:4320), and one with Cloudflare Turnstile (:4321), and one sending e-mails to a stand-in for Resend (:4324).
 // E-mails are not sent; tests read them from /api/dev/outbox.
 const common = {
   PUBLISH_PER_HOUR: '100000',
@@ -69,6 +69,16 @@ module.exports = defineConfig({
         ...common, PORT: '4321', PUBLIC_URL: 'http://localhost:4321',
         TURNSTILE_SITE_KEY: 'test-site-key', TURNSTILE_SECRET_KEY: 'test-secret',
         TEST_TURNSTILE_PORT: '4322', TURNSTILE_VERIFY_URL: 'http://localhost:4322/siteverify',
+      },
+      reuseExistingServer: false,
+    },
+    {
+      // E-mails through a local stand-in for Resend, which can refuse them (tests/emails.spec.js).
+      command: 'node --disable-warning=ExperimentalWarning tests/start-server.js',
+      url: 'http://localhost:4324/api/config',
+      env: {
+        ...common, PORT: '4324', PUBLIC_URL: 'http://localhost:4324', MAIL_DEV_OUTBOX: '',
+        RESEND_API_KEY: 'test-key', RESEND_API_URL: 'http://localhost:4325', TEST_RESEND_PORT: '4325', MAIL_QUEUE_SECONDS: '1',
       },
       reuseExistingServer: false,
     },

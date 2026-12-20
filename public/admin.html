@@ -24,6 +24,7 @@
             <button type="button" role="tab" data-tab="review" aria-selected="false"><span data-i18n="admin.tabReview">Kontrola</span> <span class="count count-alert" id="count-moderation" hidden>0</span></button>
             <button type="button" role="tab" data-tab="users" aria-selected="false" data-i18n="admin.tabUsers">Uživatelé</button>
             <button type="button" role="tab" data-tab="visits" aria-selected="false" data-i18n="stats.title">Návštěvnost</button>
+            <button type="button" role="tab" data-tab="emails" aria-selected="false"><span data-i18n="emails.tab">E-maily</span> <span class="count count-alert" id="count-emails" hidden>0</span></button>
             <button type="button" role="tab" data-tab="announce" aria-selected="false" data-i18n="announce.tab">Oznámení</button>
             <button type="button" role="tab" data-tab="whitelist" aria-selected="false" data-i18n="admin.tabWhitelist">IP whitelist</button>
           </nav>
@@ -142,6 +143,32 @@
 
         <section class="table-panel glass" data-panel="visits" hidden>
           <div id="visits"></div>
+        </section>
+
+        <section class="table-panel glass" data-panel="emails" hidden>
+          <p class="notice warn" id="emails-paused" hidden></p>
+          <div class="toolbar">
+            <input type="text" class="filter" data-for="emails" aria-label="Hledat" data-i18n-aria="admin.filterLabel" data-i18n-placeholder="emails.filter" placeholder="Hledat adresu nebo předmět…" autocomplete="off">
+            <div class="segmented" role="group" id="email-view" aria-label="Zobrazit" data-i18n-aria="admin.view">
+              <button type="button" data-view="all" aria-pressed="true" data-i18n="emails.all">Všechny</button>
+              <button type="button" data-view="queued" aria-pressed="false"><span data-i18n="emails.queued">Ve frontě</span> <span class="count" id="count-email-queued" hidden>0</span></button>
+              <button type="button" data-view="failed" aria-pressed="false" data-i18n="emails.failed">Neodeslané</button>
+            </div>
+            <span class="toolbar-stats" id="emails-total"></span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th data-i18n="emails.thEmail">E-mail</th>
+                  <th data-i18n="emails.thWhen">Kdy</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="email-rows"></tbody>
+            </table>
+            <div class="empty" id="emails-empty" hidden data-i18n="emails.empty">Žádné e-maily.</div>
+          </div>
         </section>
 
         <section class="table-panel glass" data-panel="announce" hidden>

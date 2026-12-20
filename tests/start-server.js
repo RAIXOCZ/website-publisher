@@ -82,4 +82,34 @@ if (process.env.TEST_ANTHROPIC_PORT) {
     .listen(Number(process.env.TEST_ANTHROPIC_PORT));
 }
 
+// A stand-in for Resend: it keeps what it receives (GET /sent) and can be
+// told to refuse the next requests (POST /fail with { times, status, name }).
+if (process.env.TEST_RESEND_PORT) {
+  const http = require('http');
+  const sent = [];
+  let fail = { times: 0 };
+  http
+    .createServer((req, res) => {
+      let body = '';
+      req.on('data', (chunk) => (body += chunk));
+      req.on('end', () => {
+        res.setHeader('Content-Type', 'application/json');
+        if (req.method === 'GET' && req.url === '/sent') return res.end(JSON.stringify(sent));
+        if (req.url === '/fail') {
+          fail = JSON.parse(body);
+          return res.end('{}');
+        }
+        if (fail.times > 0) {
+          fail.times -= 1;
+          res.statusCode = fail.status;
+          return res.end(JSON.stringify({ name: fail.name, message: 'refused by the test' }));
+        }
+        const messages = req.url === '/emails/batch' ? JSON.parse(body) : [JSON.parse(body)];
+        sent.push(...messages);
+        res.end(JSON.stringify(req.url === '/emails/batch' ? { data: messages.map(() => ({ id: 'x' })) } : { id: 'x' }));
+      });
+    })
+    .listen(Number(process.env.TEST_RESEND_PORT));
+}
+
 require('../src/server.js');
