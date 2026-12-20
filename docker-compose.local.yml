@@ -23,6 +23,12 @@ services:
       TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
       UMAMI_URL: ${UMAMI_URL:-https://analytics.martin-balcar.cz}
       UMAMI_WEBSITE_ID: ${UMAMI_WEBSITE_ID:-31c09086-3589-4740-957a-13d266f49e3a}
+      # Claude's spam review (optional): set ANTHROPIC_API_KEY to turn it on.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      REVIEW_MODEL: ${REVIEW_MODEL:-}
+      REVIEW_UPDATE_DELAY_MIN: ${REVIEW_UPDATE_DELAY_MIN:-10}
+      AUTO_HIDE_FROM: ${AUTO_HIDE_FROM:-2027-02-01}
+      ADMIN_NOTIFY: ${ADMIN_NOTIFY:-review}
     volumes:
       - publisher-data:/data
     ports:
