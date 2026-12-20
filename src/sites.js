@@ -14,6 +14,7 @@ const accounts = require('./accounts');
 const mail = require('./mail');
 const spam = require('./spam');
 const review = require('./review');
+const terms = require('./terms');
 
 const NAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const RESERVED = new Set([
@@ -624,22 +625,62 @@ const isHidden = (name) => Boolean(one('SELECT hidden_at FROM sites WHERE name =
 // verdict) the rules in spam.js flagged them, and the admin has not decided
 // yet. Also sites the admin hid. Used with the table alias "s".
 const SUSPECT = `(s.hidden_at IS NOT NULL OR (s.spam_ok = 0 AND (s.ai_verdict IN ('spam', 'unsure') OR (s.ai_verdict IS NULL AND s.spam IS NOT NULL))))`;
-// Waiting for the admin's decision.
-const TO_REVIEW = `(s.deleted_at IS NULL AND s.hidden_at IS NULL AND s.spam_ok = 0 AND (s.ai_verdict IN ('spam', 'unsure') OR (s.ai_verdict IS NULL AND s.spam IS NOT NULL)))`;
+// Waiting for the admin's decision: suspicious and not hidden yet, or hidden
+// by the automatic check and not confirmed yet.
+const TO_REVIEW = `(s.deleted_at IS NULL AND s.spam_ok = 0 AND (s.hidden_auto = 1 OR (s.hidden_at IS NULL AND (s.ai_verdict IN ('spam', 'unsure') OR (s.ai_verdict IS NULL AND s.spam IS NOT NULL)))))`;
+// The same for one row.
+const inReview = (row) =>
+  Boolean(row && !row.deleted_at && !row.spam_ok && (row.hidden_auto || (!row.hidden_at && (['spam', 'unsure'].includes(row.ai_verdict) || (!row.ai_verdict && row.spam)))));
 
 const countReview = () => one(`SELECT COUNT(*) AS n FROM sites s WHERE ${TO_REVIEW}`).n;
 
 // The admin says a site is fine: off the review list, shown to search
 // engines and never flagged again.
 function clearSpam(site, { ip }) {
-  run('UPDATE sites SET spam = NULL, spam_ok = 1, hidden_at = NULL WHERE id = ?', site.id);
+  run('UPDATE sites SET spam = NULL, spam_ok = 1, hidden_at = NULL, hidden_auto = 0 WHERE id = ?', site.id);
   accounts.audit('site.spam_cleared', { userId: site.user_id, siteId: site.id, siteName: site.name, ip });
 }
 
-// The admin hides a site from search engines (it stays online), or shows it again.
-function setHidden(site, hidden, { ip }) {
-  run('UPDATE sites SET hidden_at = ? WHERE id = ?', hidden ? now() : null, site.id);
-  accounts.audit(hidden ? 'site.hidden' : 'site.unhidden', { userId: site.user_id, siteId: site.id, siteName: site.name, ip });
+// The admin hides a site from search engines (it stays online), or shows it
+// again. Hiding a site the automatic check hid confirms it.
+function setHidden(site, hidden, { ip, auto = false }) {
+  if (hidden && site.hidden_at && site.hidden_auto && !auto) {
+    run('UPDATE sites SET hidden_auto = 0 WHERE id = ?', site.id);
+    accounts.audit('site.hidden_confirmed', { userId: site.user_id, siteId: site.id, siteName: site.name, ip });
+    return;
+  }
+  run('UPDATE sites SET hidden_at = ?, hidden_auto = ? WHERE id = ?', hidden ? now() : null, hidden && auto ? 1 : 0, site.id);
+  accounts.audit(hidden ? 'site.hidden' : 'site.unhidden', { userId: site.user_id, siteId: site.id, siteName: site.name, ip, detail: auto ? { auto: true } : undefined });
+}
+
+// Whether sites Claude calls spam are hidden from search engines on their own.
+const autoHideOn = () => /^\d{4}-\d{2}-\d{2}$/.test(config.AUTO_HIDE_FROM) && terms.today() >= config.AUTO_HIDE_FROM;
+
+// After Claude's verdict: spam is hidden from search engines right away, with
+// a statement of reasons for the owner; a site hidden this way that Claude
+// later finds fine (the owner fixed it) is shown again.
+function applyVerdict(before, after) {
+  if (after.spam_ok || after.deleted_at) return;
+  if (after.ai_verdict === 'spam' && !after.hidden_at && autoHideOn()) {
+    setHidden(after, true, { auto: true });
+    const owner = after.user_id ? accounts.userById(after.user_id) : null;
+    if (owner && !owner.deleted_at) {
+      mail
+        .send({
+          to: owner.email, kind: 'measure', lang: 'cs',
+          params: {
+            measure: mail.measureText('cs', 'siteHidden', { name: after.name }),
+            reason: `Automatická kontrola vyhodnotila web jako spam, který podmínky zakazují (článek 4): ${after.ai_reason || ''}`.trim(),
+            automation: mail.automationText('cs', 'auto'),
+            contact: config.ABUSE_EMAIL, terms: `${config.PUBLIC_URL}/podminky`,
+          },
+        })
+        .catch((err) => console.error('measure e-mail failed:', err.message));
+      accounts.audit('email.sent', { userId: owner.id, detail: { to: owner.email, kind: 'measure' } });
+    }
+  } else if (after.ai_verdict === 'legit' && after.hidden_auto) {
+    setHidden(after, false, {});
+  }
 }
 
 /* Claude's review (review.js): new sites right away, changed sites a while
@@ -654,7 +695,8 @@ function queueReview(site, minutes = 0) {
 }
 
 // Reviews one site now and stores Claude's verdict. Returns the updated site.
-async function reviewSite(site) {
+// With `notify`, the admin hears when the site has just come up for review.
+async function reviewSite(site, { notify = false } = {}) {
   if (!review.enabled() || reviewing.has(site.id)) return siteById(site.id);
   reviewing.add(site.id);
   try {
@@ -678,6 +720,8 @@ async function reviewSite(site) {
       if (result.verdict !== 'legit' && fresh.ai_verdict !== result.verdict) {
         accounts.audit('site.ai_flagged', { userId: fresh.user_id, siteId: fresh.id, siteName: fresh.name, detail: { verdict: result.verdict, reason: result.reason } });
       }
+      applyVerdict(fresh, siteById(site.id));
+      if (notify && !inReview(fresh) && inReview(siteById(site.id))) notifyAdmin(siteById(site.id), { changed: true });
     } catch (err) {
       const tries = (fresh.ai_tries || 0) + 1;
       console.error('review failed:', fresh.name, err.message);
@@ -701,7 +745,7 @@ function reviewDue() {
       const site = one("SELECT * FROM sites WHERE ai_due IS NOT NULL AND ai_due <= ? AND deleted_at IS NULL ORDER BY ai_due LIMIT 1", now());
       if (!site) return;
       if (reviewing.has(site.id)) return; // being reviewed right now; next round
-      await reviewSite(site);
+      await reviewSite(site, { notify: true });
     }
   })()
     .catch((err) => console.error('review failed:', err))
@@ -791,26 +835,30 @@ function reviewNote(site, lang) {
     const verdict = { spam: cs ? 'spam' : 'spam', unsure: cs ? 'nejistý' : 'unsure', legit: cs ? 'v pořádku' : 'fine' }[site.ai_verdict];
     lines.push(`Claude: ${verdict}. ${site.ai_reason || ''}`.trim());
   }
-  const queued = site.hidden_at == null && !site.spam_ok && (['spam', 'unsure'].includes(site.ai_verdict) || (!site.ai_verdict && site.spam));
-  if (queued) lines.push(cs ? 'Čeká na kontrolu v administraci.' : 'Waiting for review in the admin panel.');
+  if (site.hidden_auto) lines.push(cs ? 'Web jsme automaticky skryli před vyhledávači a vlastníkovi poslali odůvodnění.' : 'The site was hidden from search engines automatically and its owner got the reasons.');
+  if (inReview(site)) lines.push(cs ? 'Čeká na kontrolu v administraci.' : 'Waiting for review in the admin panel.');
   return lines.length ? `\n${lines.join('\n')}` : '';
 }
 
-// Tells the admin by e-mail about every new site (not about their own).
-// Sent in the background: a failed e-mail never fails the publish.
-function notifyAdmin(site, via) {
-  if (!config.ADMIN_NOTIFY) return;
+// Tells the admin by e-mail about a site waiting for review, new or
+// changed, or (with ADMIN_NOTIFY=all) about every new site. Never about the
+// admin's own. Sent in the background: a failed e-mail never fails the publish.
+function notifyAdmin(site, { via = site.published_via, changed = false } = {}) {
+  const queued = inReview(site);
+  if (config.ADMIN_NOTIFY === 'off' || (!queued && (config.ADMIN_NOTIFY !== 'all' || changed))) return;
   const owner = site.user_id ? accounts.userById(site.user_id) : null;
   if (owner?.is_admin) return;
   const mb = site.bytes / (1024 * 1024);
   mail
     .send({
       to: config.ADMIN_EMAIL,
-      kind: 'adminNewSite',
+      kind: queued ? 'adminReview' : 'adminNewSite',
       params: {
+        event: changed ? 'změněný' : 'nový',
+        eventEn: changed ? 'changed' : 'new',
         name: site.name,
         url: siteUrl(site.name),
-        link: siteUrl(site.name),
+        link: queued ? `${config.PUBLIC_URL}/admin` : siteUrl(site.name),
         owner: owner ? `${owner.first_name} ${owner.last_name} <${owner.email}>`.trim() : 'bez účtu (web s heslem)',
         files: site.files,
         size: mb >= 1 ? `${mb.toFixed(1)} MB` : `${Math.max(1, Math.round(site.bytes / 1024))} kB`,
@@ -854,9 +902,9 @@ async function createSite({ requested, dir, userId = null, withPassword = false,
     // With Claude, the admin's e-mail waits for its verdict (in the background).
     if (review.enabled() && !accounts.userById(userId)?.is_admin) {
       queueReview(site, 0);
-      reviewSite(site).finally(() => notifyAdmin(siteById(site.id), via));
+      reviewSite(site).finally(() => notifyAdmin(siteById(site.id), { via }));
     } else {
-      notifyAdmin(siteById(site.id), via);
+      notifyAdmin(siteById(site.id), { via });
     }
     return result;
   } finally {
@@ -884,6 +932,8 @@ async function replaceSite(site, dir, { userId = null, ip, by = 'owner' }) {
     await checkSpam(site);
     // Reviewed again a while after the last change (not after every save).
     if (!site.spam_ok) queueReview(site, config.REVIEW_UPDATE_DELAY_MIN);
+    // Without Claude, the rules alone put it up for review.
+    if (!review.enabled() && !inReview(site) && inReview(siteById(site.id))) notifyAdmin(siteById(site.id), { changed: true });
     return { ...publicSite(siteById(site.id)), replaced: true, hasIndex: fs.existsSync(path.join(target, 'index.html')) };
   } finally {
     busy.delete(site.name);
@@ -1011,8 +1061,9 @@ const adminSite = (row) => ({
   spam: row.spam ? JSON.parse(row.spam) : null,
   spamOk: Boolean(row.spam_ok),
   hidden: Boolean(row.hidden_at),
+  hiddenAuto: Boolean(row.hidden_auto),
   ai: row.ai_verdict ? { verdict: row.ai_verdict, reason: row.ai_reason, promoted: row.ai_promoted, checkedAt: row.ai_checked_at } : null,
-  toReview: !row.deleted_at && !row.hidden_at && !row.spam_ok && (['spam', 'unsure'].includes(row.ai_verdict) || (!row.ai_verdict && Boolean(row.spam))),
+  toReview: inReview(row),
 });
 
 /**

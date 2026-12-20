@@ -74,6 +74,13 @@ const TEMPLATES = {
       button: 'Otevřít web',
       after: ['Weby spravujete v administraci: {admin}'],
     },
+    adminReview: {
+      subject: 'Ke kontrole: {name}',
+      title: 'Web {name} čeká na kontrolu',
+      body: ['Automatická kontrola upozornila na {event} web {url}', 'Vlastník: {owner}\nSoubory: {files}, velikost: {size}\nZveřejněno přes: {via}{spamCs}'],
+      button: 'Otevřít administraci',
+      after: ['Web: {url}'],
+    },
     adminReport: {
       subject: 'Nahlášení: {site}',
       title: 'Nové nahlášení webu {site}',
@@ -164,6 +171,13 @@ const TEMPLATES = {
       button: 'Open the site',
       after: ['Manage sites in the admin panel: {admin}'],
     },
+    adminReview: {
+      subject: 'To review: {name}',
+      title: 'The site {name} is waiting for review',
+      body: ['Automated checks pointed out a {eventEn} site {url}', 'Owner: {owner}\nFiles: {files}, size: {size}\nPublished via: {via}{spamEn}'],
+      button: 'Open the admin panel',
+      after: ['Site: {url}'],
+    },
     adminReport: {
       subject: 'Report: {site}',
       title: 'New report about {site}',
@@ -210,8 +224,14 @@ const MEASURES = {
   },
 };
 // Whether automated checks helped to find what the measure is about (the
-// statement of reasons has to say so); the decision is always a person's.
+// statement of reasons has to say so). `automated` is true when they pointed
+// the site out and a person decided, 'auto' when they decided on their own.
 function automationText(lang, automated) {
+  if (automated === 'auto') {
+    return lang === 'en'
+      ? 'The measure was taken by an automated check (an artificial intelligence model) without a person. If you object, a person will look at it.'
+      : 'Opatření přijala automatická kontrola (model umělé inteligence) bez účasti člověka. Pokud se ohradíte, posoudí ho člověk.';
+  }
   if (lang === 'en') {
     return automated
       ? 'The site was pointed out by automated checks (rules and an artificial intelligence model); the decision was made by a person.'

@@ -56,11 +56,20 @@ module.exports = {
   ADMIN_EMAIL: (process.env.ADMIN_EMAIL || 'martin@balcar.me').trim().toLowerCase(),
   ADMIN_FIRST_NAME: process.env.ADMIN_FIRST_NAME || 'Martin',
   ADMIN_LAST_NAME: process.env.ADMIN_LAST_NAME || 'Balcar',
-  // E-mail the admin about every new site.
-  ADMIN_NOTIFY: bool(process.env.ADMIN_NOTIFY, true),
+  // E-mails to the admin about sites: "review" (only sites waiting for
+  // review, the default), "all" (every new site too) or "off".
+  ADMIN_NOTIFY: (() => {
+    const v = String(process.env.ADMIN_NOTIFY ?? '').trim().toLowerCase();
+    if (['all', 'true', '1', 'yes'].includes(v)) return 'all';
+    if (['off', 'false', '0', 'no'].includes(v)) return 'off';
+    return 'review';
+  })(),
   // With an Anthropic API key, Claude reviews every new or changed site for
-  // spam (see review.js). The admin decides; Claude only advises.
+  // spam (see review.js). Sites it calls spam are hidden from search engines
+  // on their own from AUTO_HIDE_FROM (a date, Prague time; "off" never), the
+  // day the terms allowing it apply. Everything else is the admin's decision.
   ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY || '',
+  AUTO_HIDE_FROM: (process.env.AUTO_HIDE_FROM ?? '2027-02-01').trim(),
   REVIEW_MODEL: process.env.REVIEW_MODEL || 'claude-opus-5-5',
   // A changed site is reviewed again this many minutes after its last change.
   REVIEW_UPDATE_DELAY_MIN: int(process.env.REVIEW_UPDATE_DELAY_MIN, 10),

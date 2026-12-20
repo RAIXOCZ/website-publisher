@@ -105,7 +105,7 @@ function siteRow(site) {
   let actions;
   if (site.takenDown) $('.site-name', tr).insertAdjacentHTML('beforeend', `<span class="chip">${t('admin.takenDownChip')}</span>`);
   if (site.toReview) $('.site-name', tr).insertAdjacentHTML('beforeend', `<span class="chip chip-danger spam-chip">${t('admin.reviewChip')}</span>`);
-  if (site.hidden) $('.site-name', tr).insertAdjacentHTML('beforeend', `<span class="chip hidden-chip" title="${t('admin.hiddenTip')}">${t('admin.hiddenChip')}</span>`);
+  if (site.hidden) $('.site-name', tr).insertAdjacentHTML('beforeend', `<span class="chip hidden-chip" title="${t(site.hiddenAuto ? 'admin.hiddenAutoTip' : 'admin.hiddenTip')}">${t(site.hiddenAuto ? 'admin.hiddenAutoChip' : 'admin.hiddenChip')}</span>`);
   // What Claude and the rules say, for sites that are or were suspicious.
   const notes = [];
   if (site.ai && (site.ai.verdict !== 'legit' || site.spam || site.hidden)) notes.push([`Claude: ${t(`admin.verdict.${site.ai.verdict}`)}. ${site.ai.reason || ''}`.trim(), 'ai-why']);
@@ -130,8 +130,9 @@ function siteRow(site) {
     if (!site.owner) more.push([t('row.newPw'), 'password']);
     more.push('-', [t('row.delete'), 'delete', 'btn-danger']);
     // A site waiting for review: the two decisions come first.
+    // A site the check already hid: keep it hidden, or it was not spam.
     actions = site.toReview
-      ? [button(t('admin.notSpam'), 'not-spam', 'btn-accent'), button(t('admin.hide'), 'hide'), moreMenu(more)]
+      ? [button(t('admin.notSpam'), 'not-spam', 'btn-accent'), site.hidden ? button(t('admin.keepHidden'), 'keep-hidden') : button(t('admin.hide'), 'hide'), moreMenu(more)]
       : [`<a class="btn btn-sm btn-accent" href="/?edit=${encodeURIComponent(site.name)}">${t('row.edit')}</a>`, moreMenu(more)];
   }
   cell(tr, 2).innerHTML = `<div class="actions-wrap">${actions.join('')}</div>`;
@@ -184,6 +185,9 @@ $('#site-rows').addEventListener('click', async (e) => {
       if (reason === null) return;
       await api(`/admin/sites/${site.id}/hide`, { method: 'POST', json: { reason } });
       toast(t('admin.hidden', { name }));
+    } else if (el.dataset.action === 'keep-hidden') {
+      await api(`/admin/sites/${site.id}/hide`, { method: 'POST', json: {} });
+      toast(t('admin.keptHidden', { name }));
     } else if (el.dataset.action === 'unhide') {
       await api(`/admin/sites/${site.id}/unhide`, { method: 'POST' });
       toast(t('admin.unhidden', { name }));

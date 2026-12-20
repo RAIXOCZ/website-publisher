@@ -12,6 +12,8 @@ const common = {
   EMAILS_PER_HOUR: '100000',
   REPORTS_PER_HOUR: '100000',
   MAIL_DEV_OUTBOX: '1',
+  // E-mails to the admin about every new site (the :4320 server keeps the default: only sites to review).
+  ADMIN_NOTIFY: 'all',
 };
 
 module.exports = defineConfig({
@@ -55,6 +57,7 @@ module.exports = defineConfig({
       env: {
         ...common, PORT: '4320', PUBLIC_URL: 'http://localhost:4320', SITE_MAX_MB: '1', ACCOUNT_MAX_MB: '2', MAX_UPLOAD_MB: '2',
         ANTHROPIC_API_KEY: 'test-key', ANTHROPIC_BASE_URL: 'http://localhost:4323', TEST_ANTHROPIC_PORT: '4323',
+        ADMIN_NOTIFY: 'review', AUTO_HIDE_FROM: '2020-01-01',
       },
       reuseExistingServer: false,
     },

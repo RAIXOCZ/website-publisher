@@ -80,7 +80,7 @@ Totéž (volitelně) pro Microsoft: https://www.bing.com/webmasters (SmartScreen
 
 ## 4. Pravidelná kontrola nových webů
 
-Admin dostává e-mail o každém novém webu (`ADMIN_NOTIFY`). Doporučená rutina:
+Admin dostává e-mail o webech, které čekají na kontrolu (`ADMIN_NOTIFY=review`, výchozí; `all` posílá i každý nový web). Weby, které Claude vyhodnotí jako spam, se od `AUTO_HIDE_FROM` samy skryjí před vyhledávači a vlastník dostane odůvodnění; v administraci je pak necháte skryté, nebo označíte „Není to spam“. Smazání a blokace jsou vždy ruční. Doporučená rutina:
 
 - Nový web otevřete v administraci tlačítkem **Soubory** a projděte `index.html`.
   Podezřelé znaky phishingu:

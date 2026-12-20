@@ -71,7 +71,7 @@ test('a link farm waits for review, the admin is told and can clear it', async (
   await expect
     .poll(async () => {
       const { messages } = await (await request.get('/api/dev/outbox')).json();
-      return messages.find((m) => m.to === ADMIN_EMAIL && m.kind === 'adminNewSite' && m.params.name === name)?.text || '';
+      return messages.find((m) => m.to === ADMIN_EMAIL && m.kind === 'adminReview' && m.params.name === name)?.text || '';
     })
     .toContain('Pravidla: možný spam (12 odkazů na 12 cizích webů a málo textu)\nČeká na kontrolu v administraci.');
 
@@ -240,7 +240,7 @@ test.describe('Claude reviews new sites', () => {
   const BASE = 'http://localhost:4320';
   const mock = async () => (await (await fetch('http://localhost:4323/requests')).json());
 
-  test('verdicts decide the review list; the admin e-mail waits for Claude', async () => {
+  test('verdicts decide the review list; spam is hidden on its own; the admin hears only about sites to review', async () => {
     const api = await playwrightRequest.newContext({ baseURL: BASE });
     const opts = { baseURL: BASE };
     // The rules flag a link farm, but Claude says it is fine: off the list.
@@ -255,21 +255,36 @@ test.describe('Claude reviews new sites', () => {
 
     await expect.poll(async () => (await adminView(casino, BASE)).ai?.verdict).toBe('spam');
     const site = await adminView(casino, BASE);
-    expect(site.toReview).toBe(true);
     expect(site.ai.reason).toBe('Stránka propaguje online kasino.');
+    // Spam: hidden from search engines right away, still waiting for the admin.
+    expect(site).toMatchObject({ toReview: true, hidden: true, hiddenAuto: true });
+    expect((await api.get(`/${casino}/`)).headers()['x-robots-tag']).toBe('noindex, nofollow');
+    expect((await api.get(`/${casino}/`)).status()).toBe(200);
     await expect.poll(async () => (await adminView(farm, BASE)).ai?.verdict).toBe('legit');
     expect((await adminView(farm, BASE)).toReview).toBe(false);
+    // Unsure: waits for the admin, still shown to search engines.
     await expect.poll(async () => (await adminView(unsure, BASE)).toReview).toBe(true);
-    // Nobody is hidden until the admin decides.
-    expect((await api.get(`/${casino}/`)).headers()['x-robots-tag']).toBeUndefined();
+    expect((await adminView(unsure, BASE)).hidden).toBe(false);
+    expect((await api.get(`/${unsure}/`)).headers()['x-robots-tag']).toBeUndefined();
 
-    // The admin's e-mail comes after the review, with the verdict.
-    await expect
-      .poll(async () => {
-        const { messages } = await (await api.get('/api/dev/outbox')).json();
-        return messages.find((m) => m.kind === 'adminNewSite' && m.params.name === casino)?.text || '';
-      })
-      .toContain('Claude: spam. Stránka propaguje online kasino.\nČeká na kontrolu v administraci.');
+    // The owner gets the statement of reasons, saying no person decided.
+    const outbox = async () => (await (await api.get('/api/dev/outbox')).json()).messages;
+    const owner = site.owner.email;
+    await expect.poll(async () => (await outbox()).filter((m) => m.to === owner && m.kind === 'measure' && m.text.includes(casino)).length).toBe(1);
+    const measure = (await outbox()).find((m) => m.to === owner && m.kind === 'measure' && m.text.includes(casino));
+    expect(measure.text).toContain('skryli před vyhledávači');
+    expect(measure.text).toContain('Automatická kontrola vyhodnotila web jako spam, který podmínky zakazují (článek 4): Stránka propaguje online kasino.');
+    expect(measure.text).toContain('Opatření přijala automatická kontrola (model umělé inteligence) bez účasti člověka. Pokud se ohradíte, posoudí ho člověk.');
+
+    // The admin hears about the two sites to review, not about the fine one.
+    const adminMail = async (name) => (await outbox()).filter((m) => m.to === ADMIN_EMAIL && m.params?.name === name);
+    await expect.poll(async () => (await adminMail(casino)).length).toBe(1);
+    const [review] = await adminMail(casino);
+    expect(review.kind).toBe('adminReview');
+    expect(review.subject).toBe(`Ke kontrole: ${casino}`);
+    expect(review.text).toContain('Claude: spam. Stránka propaguje online kasino.\nWeb jsme automaticky skryli před vyhledávači a vlastníkovi poslali odůvodnění.\nČeká na kontrolu v administraci.');
+    await expect.poll(async () => (await adminMail(unsure)).length).toBe(1);
+    expect(await adminMail(farm)).toHaveLength(0);
 
     // What was sent: the model, fallbacks on refusal, structured output, the site as data.
     const sent = (await mock()).find((r) => JSON.stringify(r.body.messages).includes(casino));
@@ -289,10 +304,30 @@ test.describe('Claude reviews new sites', () => {
     await api.dispose();
   });
 
+  test('a site the check hid waits for the admin, who keeps it hidden', async ({ page }) => {
+    const api = await playwrightRequest.newContext({ baseURL: BASE });
+    const name = unique('ckeep');
+    expect((await publishViaApi(api, name, '<h1>casino</h1>', {}, { baseURL: BASE })).status).toBe(200);
+    await expect.poll(async () => (await adminView(name, BASE))?.hiddenAuto).toBe(true);
+
+    await signInAsAdmin(page, BASE);
+    await page.goto(`${BASE}/admin`);
+    await page.locator('#site-view [data-view=review]').click();
+    await page.locator('.filter[data-for="sites"]').fill(name);
+    const row = page.locator('#site-rows tr').filter({ hasText: name });
+    await expect(row.locator('.hidden-chip')).toHaveText('skrytý automaticky');
+    await row.locator('[data-action=keep-hidden]').click();
+    await expect(page.locator('.toast')).toContainText(`Web ${name} zůstane skrytý před vyhledávači.`);
+    await expect(row).toHaveCount(0);
+    expect(await adminView(name, BASE)).toMatchObject({ toReview: false, hidden: true, hiddenAuto: false });
+    expect((await api.get(`/${name}/`)).headers()['x-robots-tag']).toBe('noindex, nofollow');
+    await api.dispose();
+  });
+
   test('the admin hides a site from search engines, tells the owner, and shows it again', async ({ page }) => {
     const api = await playwrightRequest.newContext({ baseURL: BASE });
     const name = unique('chide');
-    expect((await publishViaApi(api, name, '<h1>casino</h1>', {}, { baseURL: BASE })).status).toBe(200);
+    expect((await publishViaApi(api, name, '<h1>maybe a shop</h1>', {}, { baseURL: BASE })).status).toBe(200);
     await expect.poll(async () => (await adminView(name, BASE))?.toReview).toBe(true);
 
     await signInAsAdmin(page, BASE);
@@ -300,7 +335,7 @@ test.describe('Claude reviews new sites', () => {
     await page.locator('#site-view [data-view=review]').click();
     await page.locator('.filter[data-for="sites"]').fill(name);
     const row = page.locator('#site-rows tr').filter({ hasText: name });
-    await expect(row.locator('.ai-why')).toHaveText('Claude: spam. Stránka propaguje online kasino.');
+    await expect(row.locator('.ai-why')).toHaveText('Claude: nejisté. Není jasné, k čemu web slouží.');
     await row.locator('[data-action=hide]').click();
     await page.locator('#ui-dialog .ui-area').fill('Web slouží jen k propagaci kasina.');
     await page.locator('#ui-dialog [data-ui=ok]').click();
@@ -328,7 +363,7 @@ test.describe('Claude reviews new sites', () => {
     // "Ask Claude" reviews a site again on demand.
     await page.locator('#site-view [data-view=active]').click();
     await rowAction(page.locator('#site-rows tr').filter({ hasText: name }), 'review');
-    await expect(page.locator('.toast')).toContainText('Claude: spam. Stránka propaguje online kasino.');
+    await expect(page.locator('.toast')).toContainText('Claude: nejisté. Není jasné, k čemu web slouží.');
     await api.dispose();
   });
 });

@@ -806,13 +806,17 @@ admin.post('/sites/:id/not-spam', (req, res) => {
   sites.clearSpam(site, { ip: ipOf(req) });
   res.json({ ok: true });
 });
-// Hides a site from search engines (it stays online), with the reasons for its owner.
+// Hides a site from search engines (it stays online), with the reasons for
+// its owner, or keeps hidden a site the automatic check hid.
 admin.post('/sites/:id/hide', async (req, res) => {
   const site = adminSite(req, res);
   if (!site) return;
   if (!site.hidden_at && !site.deleted_at) {
     sites.setHidden(site, true, { ip: ipOf(req) });
     await notifyMeasure(req, site.user_id && accounts.userById(site.user_id), 'siteHidden', { name: site.name, automated: flaggedByChecks(site) });
+  } else if (site.hidden_auto) {
+    // Hidden by the automatic check: the admin keeps it so (the owner already knows).
+    sites.setHidden(site, true, { ip: ipOf(req) });
   }
   res.json({ ok: true });
 });

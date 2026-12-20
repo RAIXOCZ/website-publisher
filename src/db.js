@@ -219,6 +219,8 @@ function open() {
   }
   // The admin hid the site from search engines (served with noindex).
   if (!siteColumns.includes('hidden_at')) db.exec('ALTER TABLE sites ADD COLUMN hidden_at TEXT');
+  // Hidden by the automatic check (Claude said spam), until the admin confirms or clears it.
+  if (!siteColumns.includes('hidden_auto')) db.exec('ALTER TABLE sites ADD COLUMN hidden_auto INTEGER NOT NULL DEFAULT 0');
   return db;
 }
 

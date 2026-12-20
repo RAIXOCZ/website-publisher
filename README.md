@@ -66,7 +66,9 @@ Sites that existed before accounts were introduced are moved to the `ADMIN_EMAIL
 | `SITE_MAX_MB` | `50` | Largest size of one site (after unpacking a `.zip` and together with kept files). The admin account has no site limit; its uploads bigger than one request (`MAX_UPLOAD_MB`) are sent in parts (`POST /api/uploads`, then `POST /api/uploads/<id>` with files, `?append=1` for the next piece of a big file, then `POST /api/sites` with `upload=<id>`), which the web page does by itself. |
 | `ACCOUNT_MAX_MB` | `100` | All sites of one account together (deleted sites don't count; the admin account has no limit). |
 | `TOTAL_MAX_GB` | `20` | Everything the service stores, including deleted sites kept until purged. When full, uploads get HTTP 507. |
-| `ADMIN_NOTIFY` | `true` | E-mail `ADMIN_EMAIL` about every new site (owner, size, how it was published). Not sent for the admin's own sites. |
+| `ADMIN_NOTIFY` | `review` | E-mail `ADMIN_EMAIL` about sites waiting for review, new or changed (`review`), also about every new site (`all`), or never (`off`). Not sent for the admin's own sites. |
+| `ANTHROPIC_API_KEY` | – | With a key, Claude reviews every new site right away and every changed site `REVIEW_UPDATE_DELAY_MIN` (10) minutes after the last change. |
+| `AUTO_HIDE_FROM` | `2027-02-01` | From this day (Prague time), sites Claude calls spam are hidden from search engines on their own and their owner gets the statement of reasons; the admin then keeps them hidden or clears them. `off` never hides on its own. |
 | `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | – | Cloudflare Turnstile on the forms that e-mail anonymous visitors (sign-in, registration, publishing with e-mail confirmation, app sign-in). Off unless both are set. API keys and MCP are not affected. |
 | `UMAMI_URL`, `UMAMI_WEBSITE_ID` | – | Umami analytics (`script.js` and `recorder.js`) on the public pages of the publisher only: home, guide, terms, privacy. Off unless both are set. |
 | `PATH_SANDBOX` | `true` | Serve path-style sites with a CSP sandbox (see Security). |
