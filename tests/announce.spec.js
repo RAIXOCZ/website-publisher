@@ -30,7 +30,7 @@ test('a terms change goes to every account once; a repeat goes only to accounts 
   expect(mail.text).toContain('Všechny verze podmínek a jejich změny: http://localhost:4317/podminky/zmeny');
   expect(mail.text).toContain('Read the new terms: http://localhost:4317/podminky/2099-01-01');
   expect(mail.text).toContain('můžete smlouvu vypovědět smazáním účtu');
-  expect(mail.text).toContain('In English: Changes to the freepages.dev terms of use');
+  expect(mail.text).toContain('--- Changes to the freepages.dev terms of use ---');
   expect(mail.text).toContain('Spam is now forbidden.');
   expect(mail.html).toContain('<b>Co se mění:</b>');
 

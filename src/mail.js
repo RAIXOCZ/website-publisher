@@ -250,8 +250,29 @@ function htmlEmail(lang, parts, preheader) {
       </td></tr></table>
       <p style="margin:0 0 20px;font:13px/1.5 ${FONT};color:#687083">${lang === 'en' ? 'If the button does not work, open this address:' : 'Pokud tlačítko nefunguje, otevřete tuto adresu:'}<br><a href="${escapeHtml(parts.href)}" style="color:#0f766e;word-break:break-all">${escapeHtml(parts.href)}</a></p>`
     : '';
-  const quote = parts.quote
-    ? `<p style="margin:0 0 16px;font:16px/1.6 ${FONT};color:#0b1324"><b>${escapeHtml(parts.quote.label)}:</b> ${richText(parts.quote.text)}</p>`
+  // Lines starting with "- " become a list.
+  const listed = (text, color = '#0b1324') => {
+    const lines = String(text).split('\n');
+    if (!lines.some((l) => /^- /.test(l))) return null;
+    const items = lines.filter((l) => /^- /.test(l)).map((l) => `<li style="margin:0 0 8px">${richText(l.slice(2))}</li>`).join('');
+    const intro = lines.filter((l) => l.trim() && !/^- /.test(l)).join('\n');
+    return `${intro ? p(intro, color) : ''}<ul style="margin:0 0 16px;padding-left:22px;font:16px/1.6 ${FONT};color:${color}">${items}</ul>`;
+  };
+  const quoteBlock = (q) => {
+    const list = listed(q.text);
+    return list
+      ? `<p style="margin:0 0 8px;font:600 16px/1.6 ${FONT};color:#0b1324">${escapeHtml(q.label)}:</p>${list}`
+      : `<p style="margin:0 0 16px;font:16px/1.6 ${FONT};color:#0b1324"><b>${escapeHtml(q.label)}:</b> ${richText(q.text)}</p>`;
+  };
+  const quote = parts.quote ? quoteBlock(parts.quote) : '';
+  // A second language under the first (announcements), in the same type.
+  const second = parts.second
+    ? `<div style="margin:12px 0 0;padding:24px 0 0;border-top:1px solid #e3e7ee">
+        <h2 style="margin:0 0 16px;font:700 20px/1.3 ${FONT};color:#0b1324">${escapeHtml(parts.second.title)}</h2>
+        ${parts.second.body.map((t) => p(t, '#0b1324')).join('')}
+        ${parts.second.quote ? quoteBlock(parts.second.quote) : ''}
+        ${parts.second.after.map((t) => p(t, '#586174', 14)).join('')}
+      </div>`
     : '';
   return `<!doctype html>
 <html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light"><title>${escapeHtml(parts.subject)}</title>
@@ -275,6 +296,7 @@ function htmlEmail(lang, parts, preheader) {
       ${quote}
       ${button}
       ${parts.after.map((t) => p(t, '#586174', 14)).join('')}
+      ${second}
     </td></tr>
     <tr><td style="padding:20px 0 0;border-top:1px solid #e3e7ee;font:12px/1.6 ${FONT};color:#687083">${escapeHtml(parts.footer)}<br><a href="${escapeHtml(config.PUBLIC_URL)}" style="color:#586174">${escapeHtml(config.PUBLIC_URL.replace(/^https?:\/\//, ''))}</a></td></tr>
   </table>
@@ -359,10 +381,12 @@ function renderAnnouncement(a) {
         after: `You do not have to accept the change: until ${date('en')} you can end the contract by deleting your account or by e-mail to ${config.ABUSE_EMAIL}. Otherwise the new version applies to you from that day.`,
       }
     : { intro: '', button: link ? `More information: ${link}` : '', after: '' };
-  const english = [
-    `In English: ${a.subject_en}`,
-    ...[en.intro, ...(terms ? [`${en.label}:`] : []), ...paragraphs(a.text_en), en.button, en.after].filter(Boolean),
-  ];
+  const second = {
+    title: a.subject_en,
+    body: terms ? [en.intro] : paragraphs(a.text_en),
+    quote: terms ? { label: en.label, text: a.text_en } : null,
+    after: [en.button, en.after].filter(Boolean),
+  };
   const parts = {
     subject: a.subject_cs === a.subject_en ? a.subject_cs : `${a.subject_cs} / ${a.subject_en}`,
     title: a.subject_cs,
@@ -371,7 +395,8 @@ function renderAnnouncement(a) {
     quote: terms ? { label: cs.label, text: a.text_cs } : null,
     button: link ? cs.button : null,
     href: link,
-    after: [...cs.after, ...english],
+    after: cs.after,
+    second,
     footer: TEMPLATES.cs.footer,
   };
   const text = [
@@ -380,6 +405,10 @@ function renderAnnouncement(a) {
     ...(parts.quote ? [`${parts.quote.label}:\n${parts.quote.text}`] : []),
     ...(parts.button ? [`${parts.button}: ${parts.href}`] : []),
     ...parts.after,
+    `--- ${second.title} ---`,
+    ...second.body,
+    ...(second.quote ? [`${second.quote.label}:\n${second.quote.text}`] : []),
+    ...second.after,
     `freepages.dev, ${config.PUBLIC_URL}`,
   ].join('\n\n');
   return { subject: parts.subject, text, html: htmlEmail('cs', parts, parts.body[0] || parts.quote?.text || '') };
