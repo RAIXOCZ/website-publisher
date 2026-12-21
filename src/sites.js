@@ -1191,12 +1191,49 @@ async function migrateLegacy() {
   console.log(`migrated ${missing.length} existing site(s) to ${config.ADMIN_EMAIL}`);
 }
 
+/* Sites created before the way of publishing was stored (published_via),
+   and their history entries: worked out from what is known, only where it is
+   certain. A site without an account came with a password; one whose
+   publishing waited for an e-mail confirmation came that way; an account
+   that had no API key and no connected app yet can only have used the
+   website. The rest stays unknown. */
+function backfillVia() {
+  const toolsBefore = (userId, at) =>
+    one(
+      `SELECT (SELECT COUNT(*) FROM api_tokens WHERE user_id = ? AND created_at <= ?)
+            + (SELECT COUNT(*) FROM audit_log WHERE user_id = ? AND action = 'oauth.approved' AND at <= ?) AS n`,
+      userId, at, userId, at,
+    ).n > 0;
+  const sites = all('SELECT s.id, s.name, s.user_id, s.password_hash, s.created_at, u.email FROM sites s LEFT JOIN users u ON u.id = s.user_id WHERE s.published_via IS NULL');
+  for (const site of sites) {
+    let via = null;
+    const since = new Date(Date.parse(site.created_at) - 2 * 24 * 3600_000).toISOString();
+    if (!site.user_id) via = site.password_hash ? 'web (heslo k webu)' : null;
+    else if (one("SELECT 1 AS x FROM audit_log WHERE action = 'site.pending' AND site_name = ? AND json_extract(detail, '$.email') = ? AND at BETWEEN ? AND ?", site.name, site.email, since, site.created_at)) via = 'web (potvrzení e-mailem)';
+    else if (!toolsBefore(site.user_id, site.created_at)) via = 'web';
+    if (via) run('UPDATE sites SET published_via = ? WHERE id = ?', via, site.id);
+  }
+  // History: the first entry of a site takes its way; later ones only when certain.
+  const entries = all(
+    `SELECT a.id, a.action, a.at, a.user_id, s.published_via, s.created_at, s.user_id AS owner, s.password_hash
+     FROM audit_log a JOIN sites s ON s.id = a.site_id
+     WHERE a.action IN ('site.published', 'site.updated') AND json_extract(a.detail, '$.via') IS NULL`,
+  );
+  for (const e of entries) {
+    const via = e.action === 'site.published' ? VIA_KEYS[e.published_via]
+      : !e.owner ? (e.password_hash ? 'password' : null)
+        : !toolsBefore(e.owner, e.at) ? 'web' : null;
+    if (via) run("UPDATE audit_log SET detail = json_set(COALESCE(detail, '{}'), '$.via', ?) WHERE id = ?", via, e.id);
+  }
+}
+
 async function init() {
   for (const dir of [config.SITES_DIR, config.TRASH_DIR, config.PENDING_DIR, config.PREVIEWS_DIR]) await fsp.mkdir(dir, { recursive: true });
   await fsp.rm(config.TMP_DIR, { recursive: true, force: true });
   await fsp.mkdir(config.TMP_DIR, { recursive: true });
   accounts.ensureAdmin();
   await migrateLegacy();
+  backfillVia();
   checkUnscanned().catch((err) => console.error('spam check failed:', err));
   if (review.enabled()) {
     reviewDue();
@@ -1244,6 +1281,7 @@ module.exports = {
   assemble,
   createSite,
   replaceSite,
+  backfillVia,
   usage,
   storageUsed,
   assertQuota,
