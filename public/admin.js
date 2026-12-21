@@ -132,7 +132,7 @@ function siteRow(site) {
   }
   // Size, and below it when the site last changed.
   const size = $('.site-size', tr).children;
-  size[0].textContent = `${filesLabel(site.files)}, ${formatBytes(site.bytes)}`;
+  size[0].textContent = `${filesLabel(site.files)}, ${formatBytes(site.bytes)}${site.via && site.via !== 'unknown' ? `, ${t('admin.createdVia', { via: t(`admin.via.${site.via}`) })}` : ''}`;
   size[1].textContent = timeAgo(site.updatedAt);
   size[1].title = formatDateTime(site.updatedAt);
   // An edit button and history; the rest is under "⋯", delete last.
@@ -529,7 +529,7 @@ const auditDialogList = infiniteList({
     const detail = event.detail || {};
     cell(tr, 4).textContent = Object.entries(detail)
       .filter(([, v]) => v != null && v !== '')
-      .map(([k, v]) => `${k}: ${k === 'bytes' ? formatBytes(v) : v}`)
+      .map(([k, v]) => (k === 'via' ? `${t('admin.viaLabel')}: ${t(`admin.via.${v}`)}` : `${k}: ${k === 'bytes' ? formatBytes(v) : v}`))
       .join(', ');
     return tr;
   },

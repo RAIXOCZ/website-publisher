@@ -590,7 +590,7 @@ api.post('/sites', async (req, res) => {
           );
         }
         const owner = isAdmin && !(user && site.user_id === user.id) && !sites.checkSitePassword(site, f.password);
-        const result = await sites.replaceSite(site, dir, { userId: user?.id ?? null, ip, by: owner ? 'admin' : 'owner' });
+        const result = await sites.replaceSite(site, dir, { userId: user?.id ?? null, ip, by: owner ? 'admin' : 'owner', via: req._via === 'token' ? 'API klíč' : site.password_hash && !user ? 'web (heslo k webu)' : 'web' });
         console.log(`updated ${result.name}`);
         return res.json(result);
       }

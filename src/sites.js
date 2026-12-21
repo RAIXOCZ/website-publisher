@@ -930,7 +930,7 @@ async function createSite({ requested, dir, userId = null, withPassword = false,
       name, userId, hash, salt, files, bytes, t, t, via || null,
     );
     const site = siteById(Number(info.lastInsertRowid));
-    accounts.audit('site.published', { userId, siteId: site.id, siteName: name, ip, detail: { files, bytes, email: accounts.userById(userId)?.email } });
+    accounts.audit('site.published', { userId, siteId: site.id, siteName: name, ip, detail: { files, bytes, email: accounts.userById(userId)?.email, via: VIA_KEYS[via] } });
     await checkSpam(site);
     const result = { ...publicSite(site), replaced: false, hasIndex: fs.existsSync(path.join(siteDir(name), 'index.html')) };
     if (password) result.password = password;
@@ -949,7 +949,7 @@ async function createSite({ requested, dir, userId = null, withPassword = false,
 }
 
 // Swap the new folder into place: visitors see the old or the new version, never half of it.
-async function replaceSite(site, dir, { userId = null, ip, by = 'owner' }) {
+async function replaceSite(site, dir, { userId = null, ip, by = 'owner', via = '' }) {
   if (busy.has(site.name)) throw new UserError('busy', 409);
   await assertQuota(dir, { ownerId: site.user_id, replacing: site });
   busy.add(site.name);
@@ -963,7 +963,7 @@ async function replaceSite(site, dir, { userId = null, ip, by = 'owner' }) {
     run('UPDATE sites SET files = ?, bytes = ?, updated_at = ? WHERE id = ?', files, bytes, now(), site.id);
     accounts.audit(by === 'admin' ? 'site.updated_by_admin' : 'site.updated', {
       userId: site.user_id ?? userId, siteId: site.id, siteName: site.name, ip,
-      detail: { files, bytes, email: accounts.userById(userId)?.email },
+      detail: { files, bytes, email: accounts.userById(userId)?.email, via: VIA_KEYS[via] },
     });
     await checkSpam(site);
     // Reviewed again a while after the last change (not after every save).
@@ -1092,6 +1092,8 @@ const adminSite = (row) => ({
   deletedAt: row.deleted_at,
   deletedBy: row.deleted_by,
   purgeAfter: row.purge_after,
+  // How the site was created: web, email, apiKey, mcp, password (or unknown for old sites).
+  via: VIA_KEYS[row.published_via] || 'unknown',
   owner: row.user_id ? { id: row.user_id, email: row.owner_email, firstName: row.owner_first, lastName: row.owner_last, nameFlag: spam.checkName(row.owner_first, row.owner_last) } : null,
   takenDown: Boolean(row.deleted_at && takedownFor(row.name)?.site_id === row.id),
   spam: row.spam ? JSON.parse(row.spam) : null,

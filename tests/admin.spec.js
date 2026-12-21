@@ -410,3 +410,18 @@ test('made-up names are refused at sign-up; doubtful ones are marked for the adm
   await expect(chip).toBeVisible();
   await expect(chip).toHaveAttribute('title', 'Ota Tao: jméno a příjmení mají stejná písmena');
 });
+
+test('the sites list says how each site was created, and its history how each version came', async ({ page, request }) => {
+  const viaApi = unique('via');
+  expect((await publishViaApi(request, viaApi)).status).toBe(200);
+  expect((await publishViaApi(request, viaApi, '<h1>v2</h1>')).status).toBe(200);
+  const { site: viaWeb } = await createAccount(request);
+  await login(page);
+  await page.locator('.filter[data-for="sites"]').fill(viaApi);
+  await expect(siteRow(page, viaApi).locator('.site-size')).toContainText('vytvořeno přes API klíč (CLI, skripty)');
+  await rowAction(siteRow(page, viaApi), 'audit');
+  await expect(page.locator('#audit-rows')).toContainText('cesta: API klíč (CLI, skripty)');
+  await page.locator('#audit-close').click();
+  await page.locator('.filter[data-for="sites"]').fill(viaWeb);
+  await expect(siteRow(page, viaWeb).locator('.site-size')).toContainText('vytvořeno přes web s potvrzením e-mailem');
+});
