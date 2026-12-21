@@ -57,7 +57,8 @@ test('the home page explains the MCP server in the HTML itself', async ({ reques
   for (const lang of ['cs', 'en']) {
     const { html } = await head(request, `/?lang=${lang}`);
     expect(html, lang).toContain(`claude mcp add --transport http freepages.dev <span class="mcp-url">${BASE}/mcp</span>`);
-    expect(html, lang).toContain('publish_site');
+    // The list of tools lives in the guide; the home page links to it.
+    expect(html, lang).toMatch(new RegExp(`id="mcp-${lang}"[^]*?href="/docs"`));
   }
 });
 
