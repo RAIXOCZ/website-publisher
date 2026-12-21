@@ -724,7 +724,12 @@ admin.get('/sites/:id/audit', (req, res) => {
   if (site) res.json({ site: sites.publicSite(site), ...accounts.auditForSite(site.id, { cursor: req.query.cursor }) });
 });
 // Whether the rules or Claude pointed the site out (for the statement of reasons).
-const flaggedByChecks = (site) => Boolean(site.spam || ['spam', 'unsure'].includes(site.ai_verdict));
+// Which automated checks pointed the site out: 'rules', 'ai', true (both) or false.
+function flaggedByChecks(site) {
+  const rules = Boolean(site.spam);
+  const ai = ['spam', 'unsure'].includes(site.ai_verdict);
+  return rules && ai ? true : rules ? 'rules' : ai ? 'ai' : false;
+}
 // The statement of reasons the admin wrote, Czech and English (either may be empty).
 const reasonOf = (req) => ({
   cs: String(req.body?.reason || '').trim().slice(0, 4000),
@@ -736,7 +741,7 @@ async function notifyMeasure(req, user, measure, params = {}) {
   const reason = reasonOf(req);
   if (!(reason.cs || reason.en) || !user || user.deleted_at && measure !== 'accountDeleted') return;
   const { automated, ...rest } = params;
-  await sendMail(req, { to: user.email, kind: 'measure', userId: user.id, ...mail.measureParams({ measure, params: rest, automated: Boolean(automated), reason }) });
+  await sendMail(req, { to: user.email, kind: 'measure', userId: user.id, ...mail.measureParams({ measure, params: rest, automated: automated || false, reason }) });
 }
 
 // The files of a site (also a deleted one, from the trash), for browsing them.

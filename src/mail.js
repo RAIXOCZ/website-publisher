@@ -225,21 +225,27 @@ const MEASURES = {
   },
 };
 // Whether automated checks helped to find what the measure is about (the
-// statement of reasons has to say so). `automated` is true when they pointed
-// the site out and a person decided, 'auto' when they decided on their own.
+// statement of reasons has to say so). `automated` is 'rules', 'ai' or true
+// (both) when those checks pointed the site out and a person decided, 'auto'
+// when the AI check decided on its own, and false without automated checks.
 function automationText(lang, automated) {
   if (automated === 'auto') {
     return lang === 'en'
       ? 'The measure was taken by an automated check (an artificial intelligence model) without a person. If you object, a person will look at it.'
       : 'Opatření přijala automatická kontrola (model umělé inteligence) bez účasti člověka. Pokud se ohradíte, posoudí ho člověk.';
   }
+  const by = {
+    cs: { rules: 'automatická pravidla', ai: 'model umělé inteligence', both: 'automatická kontrola (pravidla a model umělé inteligence)' },
+    en: { rules: 'automated rules', ai: 'an artificial intelligence model', both: 'automated checks (rules and an artificial intelligence model)' },
+  };
+  const which = automated === 'rules' || automated === 'ai' ? automated : 'both';
   if (lang === 'en') {
     return automated
-      ? 'The site was pointed out by automated checks (rules and an artificial intelligence model); the decision was made by a person.'
+      ? `The site was pointed out by ${by.en[which]}; the decision was made by a person.`
       : 'The decision was made by a person, without automated tools.';
   }
   return automated
-    ? 'Na web upozornila automatická kontrola (pravidla a model umělé inteligence), o opatření ale rozhodl člověk.'
+    ? `Na web ${which === 'ai' ? 'upozornil' : 'upozornila'} ${by.cs[which]}, o opatření ale rozhodl člověk.`
     : 'Rozhodl o něm člověk, bez použití automatizovaných nástrojů.';
 }
 

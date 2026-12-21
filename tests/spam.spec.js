@@ -410,8 +410,10 @@ test.describe('Claude reviews new sites', () => {
     expect(measure.text).toContain('Web slouží jen k propagaci kasina.');
     // No English reasons written: the Czech ones stand in.
     expect(measure.text).toContain('Reasons:\nWeb slouží jen k propagaci kasina.');
-    // The statement of reasons says that automated checks pointed the site out.
-    expect(measure.text).toContain('Na web upozornila automatická kontrola (pravidla a model umělé inteligence), o opatření ale rozhodl člověk.');
+    // The statement of reasons says which automated check pointed the site out
+    // (here only Claude, not the rules).
+    expect(measure.text).toContain('Na web upozornil model umělé inteligence, o opatření ale rozhodl člověk.');
+    expect(measure.text).toContain('The site was pointed out by an artificial intelligence model; the decision was made by a person.');
 
     // In the Hidden view, it can be shown again.
     await page.locator('[data-tab=sites]').click();
