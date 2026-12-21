@@ -58,6 +58,7 @@ function setSiteView(view) {
   siteView = view;
   for (const b of $('#site-view').children) b.setAttribute('aria-pressed', String(b.dataset.view === view));
   siteList.reset();
+  if (currentTab === 'sites') savePath();
 }
 
 const siteList = infiniteList({
@@ -741,19 +742,43 @@ function showClaudeStatus(c) {
   const box = $('#claude-status');
   box.hidden = !c?.enabled;
   if (!c?.enabled) return;
-  $('p', box).textContent = c.queued
-    ? t('spam.claudeRunning', { queued: c.queued.toLocaleString(LANG), checked: c.checked.toLocaleString(LANG) })
-    : t(c.unchecked ? 'spam.claudeChecked' : 'spam.claudeAll', { checked: c.checked.toLocaleString(LANG), unchecked: c.unchecked.toLocaleString(LANG) });
-  $('#review-all').hidden = !c.unchecked || Boolean(c.queued);
-  $('#review-all').textContent = t('spam.claudeCheckAll', { n: c.unchecked.toLocaleString(LANG) });
+  const n = (x) => x.toLocaleString(LANG);
+  $('#claude-text').textContent = c.due
+    ? t('spam.claudeRunning', { queued: n(c.due), checked: n(c.checked) })
+    : t(c.unchecked ? 'spam.claudeChecked' : 'spam.claudeAll', { checked: n(c.checked), unchecked: n(c.unchecked) });
+  // Sites waiting for later, and why.
+  const waiting = c.waiting || [];
+  $('#claude-waiting').hidden = !waiting.length;
+  $('#claude-waiting').replaceChildren(...waiting.map((w) => {
+    const li = document.createElement('li');
+    const at = formatDateTime(w.due);
+    li.textContent = w.error
+      ? t('spam.claudeWaitError', { name: w.name, at, error: w.error, tries: w.tries })
+      : t('spam.claudeWaitChanged', { name: w.name, at });
+    return li;
+  }));
+  $('#review-now').hidden = !waiting.length;
+  $('#review-all').hidden = !c.unchecked || Boolean(c.due);
+  $('#review-all').textContent = t('spam.claudeCheckAll', { n: n(c.unchecked) });
   clearTimeout(claudePoll);
-  // While Claude works, the numbers and the list refresh every few seconds.
+  // While Claude works, the numbers and the list refresh every few seconds;
+  // while sites only wait for later, now and then.
   if (c.queued) {
     claudePoll = setTimeout(() => {
       if (currentTab === 'review') loadClaude().then(() => reviewSub === 'sites' && siteList.reset()).catch(() => {});
-    }, 5000);
+    }, c.due ? 5000 : 30_000);
   }
 }
+
+$('#review-now').addEventListener('click', async () => {
+  try {
+    await api('/admin/review-now', { method: 'POST' });
+    toast(t('spam.claudeNowStarted'));
+    await loadClaude();
+  } catch (err) {
+    uiError(err);
+  }
+});
 
 let claudeState = null;
 async function loadClaude() {
@@ -1024,6 +1049,7 @@ function showTab(tab, sub = tab === 'review' ? reviewSub : null) {
   for (const el of document.querySelectorAll('[data-panel]')) {
     el.hidden = !(el.dataset.panel === tab || (tab === 'review' && el.dataset.sub === sub));
   }
+  savePath();
 }
 for (const el of document.querySelectorAll('[role=tab]')) el.addEventListener('click', () => showTab(el.dataset.tab));
 for (const b of $('#review-view').children) b.addEventListener('click', () => showTab('review', b.dataset.sub));
@@ -1033,9 +1059,39 @@ for (const b of $('#site-view').children) b.addEventListener('click', () => setS
 $('#show-deleted-users').addEventListener('change', () => userList.reset());
 $('#show-closed-reports').addEventListener('change', () => reportList.reset());
 // The link in the e-mail about a new report opens its tab.
-if (location.hash === '#reports') showTab('review', 'reports');
-if (location.hash === '#review') showTab('review', 'sites');
-if (location.hash === '#emails') showTab('emails');
+/* Each tab has its own address, so reloading or going back lands on the same
+   place: /admin (sites), /admin/sites/hidden, /admin/review/reports,
+   /admin/emails, … Old links with #reports or #review still work. */
+const TABS = ['sites', 'review', 'users', 'visits', 'emails', 'announce', 'whitelist'];
+function adminPath() {
+  if (currentTab === 'review') return reviewSub === 'sites' ? '/admin/review' : `/admin/review/${reviewSub}`;
+  if (currentTab === 'sites') return siteView === 'active' ? '/admin' : `/admin/sites/${siteView}`;
+  return `/admin/${currentTab}`;
+}
+let routing = false;
+// After a tab or view changes: a new history entry, unless it came from the address.
+function savePath() {
+  if (routing) return;
+  const path = adminPath();
+  if (location.pathname !== path || location.hash) history.pushState(null, '', path);
+}
+function route() {
+  const legacy = { '#reports': '/admin/review/reports', '#review': '/admin/review', '#emails': '/admin/emails' }[location.hash];
+  const [tab = 'sites', sub] = (legacy || location.pathname).replace(/^\/admin\/?/, '').split('/').filter(Boolean);
+  routing = true;
+  try {
+    if (!TABS.includes(tab)) return showTab('sites');
+    if (tab === 'review') return showTab('review', ['sites', 'reports', 'stats'].includes(sub) ? sub : 'sites');
+    if (tab === 'sites' && ['hidden', 'deleted'].includes(sub) && siteView !== sub) setSiteView(sub);
+    else if (tab === 'sites' && !sub && !['active', 'review'].includes(siteView)) setSiteView('active');
+    showTab(tab);
+  } finally {
+    routing = false;
+    if (legacy) history.replaceState(null, '', adminPath());
+  }
+}
+window.addEventListener('popstate', route);
+route();
 
 $('#logout').addEventListener('click', async () => {
   await api('/auth/logout', { method: 'POST' });

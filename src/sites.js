@@ -715,7 +715,7 @@ async function reviewSite(site, { notify = false } = {}) {
         rules: fresh.spam ? spam.describe(JSON.parse(fresh.spam), 'en') : '',
       });
       run(
-        'UPDATE sites SET ai_verdict = ?, ai_category = ?, ai_reason = ?, ai_promoted = ?, ai_checked_at = ?, ai_tries = 0, ai_due = NULL, ai_quiet = 0 WHERE id = ?',
+        'UPDATE sites SET ai_verdict = ?, ai_category = ?, ai_reason = ?, ai_promoted = ?, ai_checked_at = ?, ai_tries = 0, ai_due = NULL, ai_quiet = 0, ai_error = NULL WHERE id = ?',
         result.verdict, result.category || null, result.reason, result.promoted || null, now(), site.id,
       );
       if (result.verdict !== 'legit' && fresh.ai_verdict !== result.verdict) {
@@ -728,8 +728,8 @@ async function reviewSite(site, { notify = false } = {}) {
       const tries = (fresh.ai_tries || 0) + 1;
       console.error('review failed:', fresh.name, err.message);
       run(
-        'UPDATE sites SET ai_tries = ?, ai_due = ? WHERE id = ?',
-        tries, tries < REVIEW_TRIES ? new Date(Date.now() + 5 * 2 ** tries * 60_000).toISOString() : null, site.id,
+        'UPDATE sites SET ai_tries = ?, ai_due = ?, ai_error = ? WHERE id = ?',
+        tries, tries < REVIEW_TRIES ? new Date(Date.now() + 5 * 2 ** tries * 60_000).toISOString() : null, String(err.message).slice(0, 300), site.id,
       );
     }
     return siteById(site.id);
@@ -755,11 +755,26 @@ function reviewAll() {
 
 // How far Claude got: live sites checked, not checked yet, and waiting in the queue.
 function claudeStatus() {
+  const live = `deleted_at IS NULL AND (user_id IS NULL OR user_id NOT IN (SELECT id FROM users WHERE is_admin = 1))`;
+  const t = now();
   const row = one(
-    `SELECT SUM(ai_verdict IS NOT NULL) AS checked, SUM(ai_verdict IS NULL AND ai_due IS NULL) AS unchecked, SUM(ai_due IS NOT NULL) AS queued
-     FROM sites WHERE deleted_at IS NULL AND (user_id IS NULL OR user_id NOT IN (SELECT id FROM users WHERE is_admin = 1))`,
+    `SELECT SUM(ai_verdict IS NOT NULL) AS checked, SUM(ai_verdict IS NULL AND ai_due IS NULL) AS unchecked,
+            SUM(ai_due IS NOT NULL) AS queued, SUM(ai_due IS NOT NULL AND ai_due <= ?) AS due
+     FROM sites WHERE ${live}`,
+    t,
   );
-  return { enabled: review.enabled(), checked: row.checked || 0, unchecked: row.unchecked || 0, queued: row.queued || 0 };
+  // Sites waiting for later: changed a moment ago (checked a while after the
+  // last change) or a check that failed and is tried again.
+  const waiting = all(`SELECT name, ai_due AS due, ai_tries AS tries, ai_error AS error FROM sites WHERE ${live} AND ai_due > ? ORDER BY ai_due LIMIT 5`, t);
+  return { enabled: review.enabled(), checked: row.checked || 0, unchecked: row.unchecked || 0, queued: row.queued || 0, due: row.due || 0, waiting };
+}
+
+/** Checks the sites waiting for later right away (the admin's button). */
+function reviewNow() {
+  if (!review.enabled()) return 0;
+  const { changes } = run(`UPDATE sites SET ai_due = ? WHERE ai_due > ? AND deleted_at IS NULL`, now(), now());
+  reviewDue();
+  return Number(changes);
 }
 
 // Reviews the sites that are due, one at a time.
@@ -894,7 +909,7 @@ function notifyAdmin(site, { via = site.published_via, changed = false } = {}) {
         eventEn: changed ? 'changed' : 'new',
         name: site.name,
         url: siteUrl(site.name),
-        link: queued ? `${config.PUBLIC_URL}/admin#review` : siteUrl(site.name),
+        link: queued ? `${config.PUBLIC_URL}/admin/review` : siteUrl(site.name),
         owner: owner ? `${owner.first_name} ${owner.last_name} <${owner.email}>`.trim() : 'bez účtu (web s heslem)',
         files: site.files,
         size: mb >= 1 ? `${mb.toFixed(1)} MB` : `${Math.max(1, Math.round(site.bytes / 1024))} kB`,
@@ -1282,6 +1297,7 @@ module.exports = {
   createSite,
   replaceSite,
   backfillVia,
+  reviewNow,
   usage,
   storageUsed,
   assertQuota,

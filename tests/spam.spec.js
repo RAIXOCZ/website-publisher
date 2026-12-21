@@ -319,6 +319,25 @@ test.describe('Claude reviews new sites', () => {
     await api.dispose();
   });
 
+  test('a changed site waits for its check, says why, and can be checked right away', async ({ page }) => {
+    const api = await playwrightRequest.newContext({ baseURL: BASE });
+    const name = unique('cwait');
+    const opts = { baseURL: BASE };
+    expect((await publishViaApi(api, name, '<h1>Hello</h1><p>My page.</p>', {}, opts)).status).toBe(200);
+    await expect.poll(async () => (await adminView(name, BASE)).ai?.verdict).toBe('legit');
+    expect((await publishViaApi(api, name, '<h1>Hello again</h1><p>My page.</p>', { overwrite: '1' }, opts)).status).toBe(200);
+
+    await signInAsAdmin(page, BASE);
+    await page.goto(`${BASE}/admin#review`);
+    const line = page.locator('#claude-waiting li', { hasText: name });
+    await expect(line).toContainText(`${name}: změněný web, Claude ho zkontroluje`);
+    await page.locator('#review-now').click();
+    await expect(page.locator('.toast')).toHaveText('Claude je kontroluje.');
+    await expect(line).toHaveCount(0);
+    await expect.poll(async () => (await (await page.request.get(`${BASE}/api/admin/claude`)).json()).waiting.some((w) => w.name === name)).toBe(false);
+    await api.dispose();
+  });
+
   test('the Spam tab shows how many sites Claude checked and can check the rest', async ({ page }) => {
     await signInAsAdmin(page, BASE);
     const stats = await (await page.request.get(`${BASE}/api/admin/spam`)).json();

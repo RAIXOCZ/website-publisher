@@ -51,7 +51,7 @@ test('anyone can report a site; the reporter and the admin get an e-mail', async
     return Boolean(admin);
   }).toBe(true);
   expect(admin.text).toContain('Fake bank login page');
-  expect(admin.text).toContain('/admin#reports');
+  expect(admin.text).toContain('/admin/review/reports');
 });
 
 test('reports of child sexual abuse may be anonymous; the form is checked', async ({ request, playwright }) => {

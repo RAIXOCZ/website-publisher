@@ -414,7 +414,7 @@ test('made-up names are refused at sign-up; doubtful ones are marked for the adm
 test('the sites list says how each site was created, and its history how each version came', async ({ page, request }) => {
   const viaApi = unique('via');
   expect((await publishViaApi(request, viaApi)).status).toBe(200);
-  expect((await publishViaApi(request, viaApi, '<h1>v2</h1>')).status).toBe(200);
+  expect((await publishViaApi(request, viaApi, '<h1>v2</h1>', { overwrite: '1' })).status).toBe(200);
   const { site: viaWeb } = await createAccount(request);
   await login(page);
   await page.locator('.filter[data-for="sites"]').fill(viaApi);
@@ -424,4 +424,33 @@ test('the sites list says how each site was created, and its history how each ve
   await page.locator('#audit-close').click();
   await page.locator('.filter[data-for="sites"]').fill(viaWeb);
   await expect(siteRow(page, viaWeb).locator('.site-size')).toContainText('vytvořeno přes web s potvrzením e-mailem');
+});
+
+test('every tab has its own address: reloading and going back stay on it', async ({ page, browser }) => {
+  await login(page);
+  await page.locator('[role=tab][data-tab=emails]').click();
+  await expect(page).toHaveURL(/\/admin\/emails$/);
+  await page.locator('[role=tab][data-tab=review]').click();
+  await page.locator('#review-view [data-sub=reports]').click();
+  await expect(page).toHaveURL(/\/admin\/review\/reports$/);
+  await page.reload();
+  await expect(page.locator('#report-rows').locator('xpath=ancestor::section')).toBeVisible();
+  await expect(page.locator('[role=tab][data-tab=review]')).toHaveAttribute('aria-selected', 'true');
+  await page.goBack();
+  await expect(page).toHaveURL(/\/admin\/review$/);
+  await expect(page.locator('#review-view [data-sub=sites]')).toHaveAttribute('aria-pressed', 'true');
+  await page.goBack();
+  await expect(page).toHaveURL(/\/admin\/emails$/);
+  await expect(page.locator('[data-panel=emails]')).toBeVisible();
+  // The sites views too.
+  await page.locator('[role=tab][data-tab=sites]').click();
+  await page.locator('#site-view [data-view=hidden]').click();
+  await expect(page).toHaveURL(/\/admin\/sites\/hidden$/);
+  await page.reload();
+  await expect(page.locator('#site-view [data-view=hidden]')).toHaveAttribute('aria-pressed', 'true');
+  // Old links with a # still lead to their tab.
+  await page.goto('/admin#reports');
+  await expect(page).toHaveURL(/\/admin\/review\/reports$/);
+  // Nobody else gets these addresses.
+  expect((await (await browser.newContext()).request.get('http://localhost:4317/admin/emails')).status()).toBe(404);
 });

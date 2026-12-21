@@ -52,7 +52,7 @@ test('over the daily quota, e-mails wait; the admin can send one right away', as
   expect(list.pausedUntil).toBeTruthy();
   expect(list.queued).toBeGreaterThanOrEqual(2);
 
-  await page.goto(`${BASE}/admin#emails`);
+  await page.goto(`${BASE}/admin/emails`);
   await expect(page.locator('#emails-paused')).toContainText('vyčerpaný');
   await expect(page.locator('#count-emails')).toBeVisible();
   const row = page.locator('#email-rows tr').filter({ hasText: first });
@@ -89,7 +89,7 @@ test('sign-in links are listed without their text', async ({ page }) => {
   const [mine] = (await emails(page, `q=${encodeURIComponent(ADMIN_EMAIL)}`)).items;
   expect(mine).toMatchObject({ kind: 'login', status: 'sent', viewable: false });
   expect((await page.request.get(`${BASE}/api/admin/emails/${mine.id}/view`)).status()).toBe(404);
-  await page.goto(`${BASE}/admin#emails`);
+  await page.goto(`${BASE}/admin/emails`);
   const row = page.locator('#email-rows tr').filter({ hasText: ADMIN_EMAIL }).first();
   await expect(row.locator('.email-note')).toHaveText('Text se neukládá (obsahuje přihlašovací nebo potvrzovací odkaz).');
   await expect(row.locator('[data-action=view]')).toHaveCount(0);

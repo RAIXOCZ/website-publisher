@@ -182,7 +182,8 @@ app.use(
 );
 app.get('/', securityHeaders, appPage('index.html'));
 // Without the admin's session the admin page does not exist, as far as anyone can tell.
-app.get(['/admin', '/admin/'], securityHeaders, (req, res, next) => (accounts.isAdmin(req) ? next() : notFoundPage(req, res)), appPage('admin.html'));
+// Every tab of the admin panel has its own address (/admin/emails, /admin/review/reports, …).
+app.get(['/admin', '/admin/', '/admin/*tab'], securityHeaders, (req, res, next) => (accounts.isAdmin(req) ? next() : notFoundPage(req, res)), appPage('admin.html'));
 app.get(['/docs', '/docs/'], securityHeaders, appPage('docs.html'));
 // The terms in force, the history of changes and every version (see terms.js).
 app.get(['/podminky', '/terms'], securityHeaders, appPage('terms.html', () => terms.page()));
@@ -318,7 +319,7 @@ api.post('/reports', json, async (req, res) => {
       params: {
         site, url: report.url, category: reports.categoryLabel('cs', report.category), explanation: report.explanation,
         reporter: report.reporter_email ? `${report.reporter_name || ''} <${report.reporter_email}>`.trim() : 'anonymně',
-        link: `${config.PUBLIC_URL}/admin#reports`,
+        link: `${config.PUBLIC_URL}/admin/review/reports`,
       },
     })
     .catch((err) => console.error('report notification failed:', err.message));
@@ -806,6 +807,10 @@ admin.get('/spam', (req, res) => {
 // How far Claude got with the sites (for the Kontrola tab).
 admin.get('/claude', (req, res) => res.json(sites.claudeStatus()));
 // Claude checks every live site it has not checked yet, in the background.
+admin.post('/review-now', (req, res) => {
+  if (!review.enabled()) return fail(req, res, 400, 'reviewOff');
+  res.json({ started: sites.reviewNow() });
+});
 admin.post('/review-all', (req, res) => {
   if (!review.enabled()) return fail(req, res, 400, 'reviewOff');
   const queued = sites.reviewAll();
