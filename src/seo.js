@@ -128,10 +128,9 @@ function structuredData(lang, description, html) {
 
 /**
  * Fills in a page template for one request. `lang` is the language the
- * page is rendered in; `explicit` tells whether the URL asked for it
- * (?lang=…) or it was guessed from the browser.
+ * page is rendered in (asked for with ?lang=… or guessed from the browser).
  */
-function render(name, html, { lang, explicit }) {
+function render(name, html, { lang }) {
   const page = PAGES[name];
   const tags = [...ICONS];
   if (PRIVATE.has(name) || !page) {
@@ -139,7 +138,10 @@ function render(name, html, { lang, explicit }) {
   } else {
     const meta = page[lang];
     const description = meta.description();
-    const canonical = url(page.path, explicit ? lang : null);
+    // The bare address shows one of the language versions, so it names that
+    // version as the original: otherwise search engines see the same page
+    // twice (/docs and /docs?lang=en) and report duplicates.
+    const canonical = url(page.path, lang);
     html = html.replace(/(<title[^>]*>)[^<]*(<\/title>)/, (_, open, close) => `${open}${escape(meta.title)}${close}`);
     tags.unshift(
       `<meta name="description" content="${escape(description)}">`,
@@ -189,7 +191,8 @@ function sitemap() {
       ...LANGS.map((l) => `<xhtml:link rel="alternate" hreflang="${l}" href="${url(page.path, l)}"/>`),
       `<xhtml:link rel="alternate" hreflang="x-default" href="${url(page.path)}"/>`,
     ].join('');
-    for (const lang of [null, ...LANGS]) entries.push(`<url><loc>${escape(url(page.path, lang))}</loc>${links}</url>`);
+    // Only the language versions: the bare address is not a page of its own.
+    for (const lang of LANGS) entries.push(`<url><loc>${escape(url(page.path, lang))}</loc>${links}</url>`);
   }
   return `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">

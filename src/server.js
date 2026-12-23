@@ -162,7 +162,7 @@ function appPage(name, source = null) {
     const tracking = analyticsTags && ANALYTICS_PAGES.has(name) ? `${analyticsTags}\n  ` : '';
     const captcha = turnstile.enabled() ? `<meta name="turnstile-site-key" content="${config.TURNSTILE_SITE_KEY}">\n  ` : '';
     const head = `${fonts}\n  ${inline}${captcha}${tracking}${mdPath ? `<link rel="alternate" type="text/markdown" href="${mdPath}?lang=${lang}">\n  <link rel="describedby" type="text/plain" href="/llms.txt">\n` : ''}</head>`;
-    res.type('html').send(seo.render(name, html.replace('</head>', head), { lang, explicit: Boolean(explicit) }));
+    res.type('html').send(seo.render(name, html.replace('</head>', head), { lang }));
   };
 }
 

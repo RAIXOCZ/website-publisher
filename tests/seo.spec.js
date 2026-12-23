@@ -34,13 +34,14 @@ test('public pages have title, description, canonical, hreflang and social cards
       expect(html).not.toContain('noindex');
     }
   }
-  // Without ?lang the browser's language decides and the canonical is the bare URL.
+  // Without ?lang the browser's language decides, and the canonical is the
+  // version shown, so the bare URL is not a duplicate of it.
   const auto = await head(request, '/docs', { 'Accept-Language': 'en-US' });
   expect(auto.html).toContain('<html lang="en">');
-  expect(link(auto.html, 'canonical')).toBe(`${BASE}/docs`);
+  expect(link(auto.html, 'canonical')).toBe(`${BASE}/docs?lang=en`);
   expect(auto.res.headers().vary).toContain('Accept-Language');
   // /terms is the same page as /podminky.
-  expect(link((await head(request, '/terms')).html, 'canonical')).toBe(`${BASE}/podminky`);
+  expect(link((await head(request, '/terms?lang=en')).html, 'canonical')).toBe(`${BASE}/podminky?lang=en`);
 });
 
 test('the home page describes the app with structured data', async ({ request }) => {
@@ -95,7 +96,9 @@ test('robots.txt and sitemap.xml', async ({ request }) => {
   expect(res.headers()['content-type']).toContain('application/xml');
   const xml = await res.text();
   for (const path of ['/', '/docs', '/podminky', '/soukromi']) {
-    for (const suffix of ['', '?lang=cs', '?lang=en']) expect(xml).toContain(`<loc>${BASE}${path}${suffix}</loc>`);
+    for (const suffix of ['?lang=cs', '?lang=en']) expect(xml).toContain(`<loc>${BASE}${path}${suffix}</loc>`);
+    // The bare address only appears as the x-default alternate, not as a page.
+    expect(xml).not.toContain(`<loc>${BASE}${path}</loc>`);
   }
   expect(xml).toContain('hreflang="x-default"');
   expect(xml).not.toContain('/admin');
