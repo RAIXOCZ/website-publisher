@@ -175,6 +175,9 @@ test.describe('signed in', () => {
     await pick(page, page.locator('#pick-files'), FIXTURES.zip);
     await expect(page.locator('#zip-dialog')).toBeVisible();
     await page.locator('#zip-extract').click();
+    // Extracted right in the browser: its files are in the tree, the top folder unwrapped.
+    await expect(row(page, 'index.html')).toBeVisible();
+    await expect(row(page, 'zipped-site.zip')).toHaveCount(0);
     await page.locator('#publish').click();
     await expect(page.locator('#result-title')).toHaveText(`Web ${name} je online`);
     expect(await (await request.get(`/${name}/`)).text()).toContain('Zipped site');
@@ -206,7 +209,7 @@ test.describe('signed in', () => {
     }, zip);
     await page.dispatchEvent('#dropzone', 'drop', { dataTransfer });
     await page.locator('#zip-extract').click();
-    await expect(page.locator('.tree-file')).toHaveText(/dropped\.zip/);
+    await expect(page.locator('.tree-file')).toHaveText(/index\.html/);
     await page.locator('#publish').click();
     await expect(page.locator('#result-title')).toHaveText(`Web ${name} je online`);
     expect(await (await request.get(`/${name}/`)).text()).toContain('Zipped site');

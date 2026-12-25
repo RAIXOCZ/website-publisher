@@ -53,7 +53,7 @@ test('MCP: initialize and list tools', async () => {
 
   const { result } = await rpc('tools/list', {});
   expect(result.tools.map((tool) => tool.name)).toEqual(
-    expect.arrayContaining(['get_account', 'list_sites', 'list_files', 'read_file', 'publish_site', 'create_preview', 'rename_site', 'delete_site', 'get_visits']),
+    expect.arrayContaining(['get_account', 'list_sites', 'list_files', 'read_file', 'publish_site', 'create_preview', 'start_upload', 'rename_site', 'delete_site', 'get_visits']),
   );
   expect((await rpc('nope', {})).error.code).toBe(-32601);
 });
@@ -167,4 +167,61 @@ test('MCP and the API refuse bad files with a clear message, not a server error'
   });
   expect(res.status()).toBe(400);
   expect((await res.json()).error).toMatch(/too long/);
+});
+
+test('MCP: an agent sends big binary files with curl to an upload, then publishes them', async ({ request }) => {
+  const crypto = require('crypto');
+  const yazl = require('yazl');
+  const { call } = await mcpClient();
+  const started = await call('start_upload');
+  expect(started.isError).toBe(false);
+  const { upload_id: id, url } = started.structuredContent;
+  expect(url).toBe(`${BASE}/api/uploads/${id}/files`);
+  expect(started.content[0].text).toContain(`curl -fsS -T ./video.mp4 ${url}/media/video.mp4`);
+
+  // curl -T: the file is the request body; no sign-in, no special headers.
+  const video = crypto.randomBytes(3 * 1024 * 1024);
+  const put = await request.put(`${url}/media/video.mp4`, { data: video });
+  expect(put.status(), await put.text()).toBe(200);
+  expect(await put.json()).toMatchObject({ path: 'media/video.mp4', files: 1, bytes: video.length });
+  // A big file in pieces: the next piece says where it starts; sent twice, it is written once.
+  const font = crypto.randomBytes(300 * 1024);
+  expect((await request.put(`${url}/fonts/a.woff2`, { data: font.subarray(0, 100 * 1024) })).status()).toBe(200);
+  for (let i = 0; i < 2; i++) expect((await request.put(`${url}/fonts/a.woff2?append=1&offset=${100 * 1024}`, { data: font.subarray(100 * 1024) })).status()).toBe(200);
+  // An unknown upload, and a path that leaves the site.
+  expect((await request.put(`${BASE}/api/uploads/nope/files/x.bin`, { data: Buffer.from('x') })).status()).toBe(404);
+  expect((await request.put(`${url}/..%2F..%2Fx.bin`, { data: Buffer.from('x') })).status()).toBe(400);
+
+  // Someone else can't publish it.
+  const other = await mcpClient();
+  const stolen = await other.call('publish_site', { name: unique('steal'), upload_id: id });
+  expect(stolen.isError).toBe(true);
+
+  const name = unique('upl');
+  const published = await call('publish_site', { name, upload_id: id, files: [{ path: 'index.html', content: '<h1>Video</h1>' }] });
+  expect(published.isError, published.content[0].text).toBe(false);
+  const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
+  expect(sha(await (await request.get(`/${name}/media/video.mp4`)).body())).toBe(sha(video));
+  expect(sha(await (await request.get(`/${name}/fonts/a.woff2`)).body())).toBe(sha(font));
+  expect((await call('publish_site', { name: unique('again'), upload_id: id })).isError).toBe(true); // used up
+
+  // A whole folder as one .zip, extracted when published (a top folder unwrapped).
+  const zip = new yazl.ZipFile();
+  zip.addBuffer(Buffer.from('<h1>Zipped build</h1>'), 'dist/index.html');
+  zip.addBuffer(Buffer.from('body{}'), 'dist/css/app.css');
+  zip.end();
+  const chunks = [];
+  for await (const chunk of zip.outputStream) chunks.push(chunk);
+  const second = (await call('start_upload')).structuredContent;
+  expect((await request.put(`${second.url}/site.zip`, { data: Buffer.concat(chunks) })).status()).toBe(200);
+  const preview = await call('create_preview', { upload_id: second.upload_id });
+  expect(preview.isError, preview.content[0].text).toBe(false);
+  const previewUrl = preview.structuredContent.url.replace(BASE, '');
+  expect(await (await request.get(previewUrl)).text()).toContain('Zipped build');
+  expect((await request.get(`${previewUrl}css/app.css`)).status()).toBe(200);
+
+  // Neither files nor an upload: a clear message.
+  const none = await call('publish_site', { name: unique('none') });
+  expect(none.isError).toBe(true);
+  expect(none.content[0].text).toContain('start_upload');
 });

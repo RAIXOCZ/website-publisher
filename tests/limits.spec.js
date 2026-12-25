@@ -144,10 +144,9 @@ test('the admin account has no site limit; a big upload goes in parts', async ({
   expect(crypto.createHash('sha256').update(served).digest('hex')).toBe(crypto.createHash('sha256').update(big).digest('hex'));
   expect((await page.request.get(`/${name}/small-3.bin`)).status()).toBe(200);
 
-  // Nobody else can start or use such an upload.
+  // Nobody else can use the admin's upload.
   const ctx = await playwright.request.newContext({ baseURL: BASE });
   await createAccount(ctx);
-  expect((await ctx.post('/api/uploads', { headers: HEADERS })).status()).toBe(404);
   const { id } = await (await page.request.post('/api/uploads', { headers: HEADERS })).json();
   const stolen = await ctx.post('/api/sites', { headers: HEADERS, multipart: { name: unique('x'), upload: id } });
   expect(stolen.status()).toBe(404);

@@ -52,6 +52,11 @@ const fileSchema = {
   required: ['path', 'content'],
 };
 
+const uploadIdSchema = {
+  type: 'string',
+  description: 'The id from start_upload: the files sent to that upload are published (together with "files", if given).',
+};
+
 const TOOLS = [
   {
     name: 'get_account',
@@ -98,24 +103,36 @@ const TOOLS = [
       'Publishes a static website from the given files and returns its address. Creates a new site, or with replace=true updates an existing site of the account. ' +
       'With replace=true and keep_other_files=true, only the given files are added or overwritten and the rest of the site stays. ' +
       'Paths are relative to the site root; index.html is the home page. Text files go as plain text, images and other binary files as base64. ' +
+      'For big or binary files, call start_upload first, send them with curl and pass upload_id here instead. ' +
       BUILD_NOTE,
     inputSchema: {
       type: 'object',
       properties: {
         name: { type: 'string', description: 'Site name: lowercase letters, digits and hyphens. It becomes part of the address.' },
-        files: { type: 'array', items: fileSchema, minItems: 1 },
+        files: { type: 'array', items: fileSchema },
+        upload_id: uploadIdSchema,
         replace: { type: 'boolean', default: false, description: 'Update the site if it already exists in the account.' },
-        keep_other_files: { type: 'boolean', default: false, description: 'When updating, keep files that are not in "files".' },
+        keep_other_files: { type: 'boolean', default: false, description: 'When updating, keep files that are not in "files" or the upload.' },
       },
-      required: ['name', 'files'],
+      required: ['name'],
     },
     annotations: { destructiveHint: true, idempotentHint: false },
   },
   {
     name: 'create_preview',
     title: 'Create a preview',
-    description: `Publishes the files to a temporary preview address that expires after ${config.PREVIEW_MINUTES} minutes. Nothing is changed on the account's sites.`,
-    inputSchema: { type: 'object', properties: { files: { type: 'array', items: fileSchema, minItems: 1 } }, required: ['files'] },
+    description: `Publishes the files (or those of an upload, see start_upload) to a temporary preview address that expires after ${config.PREVIEW_MINUTES} minutes. Nothing is changed on the account's sites.`,
+    inputSchema: { type: 'object', properties: { files: { type: 'array', items: fileSchema }, upload_id: uploadIdSchema } },
+  },
+  {
+    name: 'start_upload',
+    title: 'Start an upload of big or binary files',
+    description:
+      'For big or binary files (images, video, fonts, archives) or a whole build folder: returns an upload URL to which you send the files directly from a shell with curl, ' +
+      'so their content does not have to pass through this conversation as base64. Then call publish_site or create_preview with the returned upload_id. ' +
+      'A single .zip sent to the upload is extracted. Use it only when you can run commands (curl); otherwise send the files in publish_site.',
+    inputSchema: { type: 'object', properties: {} },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
   },
   {
     name: 'rename_site',
@@ -162,6 +179,15 @@ function assertCanEdit(user) {
   if (accounts.isBlocked(user)) throw new sites.UserError('uploadsBlocked', 403);
 }
 
+// The files of a publish_site or create_preview call: given in "files", sent
+// to an upload (upload_id), or both.
+async function filesOf(user, args, { name = '', keep = [] } = {}) {
+  const given = Array.isArray(args.files) ? args.files : [];
+  if (!given.length && !args.upload_id) throw new ToolError('Give the files in "files", or call start_upload, send them with curl and pass "upload_id".');
+  const upload = args.upload_id ? sites.takeUpload(args.upload_id, user.id) : null;
+  return sites.uploadFromFiles(given, { name, keep, upload });
+}
+
 async function publish(user, args, ip) {
   assertCanEdit(user);
   const name = sites.slugify(args.name);
@@ -169,14 +195,14 @@ async function publish(user, args, ip) {
   if (existing && !args.replace) {
     if (existing.user_id === user.id) throw new ToolError(`The site "${name}" already exists. Call publish_site again with replace=true to update it.`);
   }
-  let keep = [];
-  if (existing && args.replace && existing.user_id === user.id && args.keep_other_files) {
-    const given = new Set((args.files || []).map((f) => String(f.path || '').replace(/^\/+/, '')));
-    keep = (await sites.listFiles(existing)).filter((f) => !given.has(f.path)).map((f) => ({ path: f.path, from: f.path }));
-  }
-  const upload = await sites.uploadFromFiles(args.files, { name, keep });
+  const upload = await filesOf(user, args, { name });
   try {
-    const base = keep.length ? sites.siteDir(existing.name) : null;
+    let base = null;
+    if (existing && args.replace && existing.user_id === user.id && args.keep_other_files) {
+      const given = new Set(upload.uploaded.map((segments) => segments.join('/')));
+      upload.keep = (await sites.listFiles(existing)).filter((f) => !given.has(f.path)).map((f) => ({ path: f.path, from: f.path }));
+      if (upload.keep.length) base = sites.siteDir(existing.name);
+    }
     const { dir, requested } = await sites.assemble(upload, { baseDir: base });
     if (existing && args.replace) {
       if (existing.user_id !== user.id) throw new ToolError(`The name "${name}" belongs to someone else. Choose another name.`);
@@ -189,13 +215,32 @@ async function publish(user, args, ip) {
 }
 
 async function preview(user, args, ip) {
-  const upload = await sites.uploadFromFiles(args.files);
+  const upload = await filesOf(user, args);
   try {
     const { dir } = await sites.assemble(upload);
     return await sites.savePreview(dir, { userId: user.id, ip });
   } finally {
     await upload.cleanup();
   }
+}
+
+// An upload the agent fills with curl (no sign-in needed: the id is secret).
+async function startUpload(user, ip) {
+  assertCanEdit(user);
+  const { id, maxBytes } = await sites.startUpload({ user, ip, open: true });
+  const url = `${config.PUBLIC_URL}/api/uploads/${id}/files`;
+  const mb = (n) => `${Math.floor(n / 1024 / 1024)} MB`;
+  const result = { upload_id: id, url, maxBytes, maxRequestBytes: config.MAX_UPLOAD_MB * 1024 * 1024, expiresAfterIdleMinutes: 60 };
+  const text = [
+    `Upload started: upload_id "${id}". Send each file as the body of a PUT request to ${url}/<path inside the site>, for example:`,
+    `  curl -fsS -T ./video.mp4 ${url}/media/video.mp4`,
+    'A whole build folder: zip it and send the one .zip (it is extracted when published):',
+    `  (cd dist && zip -qr ../site.zip .) && curl -fsS -T site.zip ${url}/site.zip`,
+    `Or file by file: (cd dist && find . -type f -exec curl -fsS -T {} ${url}/{} \\;)`,
+    `Then call publish_site with name and upload_id "${id}" (or create_preview with upload_id). Paths with spaces or special characters must be URL-encoded.`,
+    `Limits: ${mb(maxBytes)} in total, ${mb(result.maxRequestBytes)} per request (a bigger file goes in pieces: the first one as usual, the next ones with ?append=1&offset=<bytes sent before>). The upload expires 60 minutes after the last file. The URL works without sign-in, so do not share it.`,
+  ].join('\n');
+  return [text, result];
 }
 
 async function readFile(user, args) {
@@ -237,6 +282,8 @@ async function callTool(name, args, user, ip, req) {
       const { text } = await readFile(user, args);
       return [text, null];
     }
+    case 'start_upload':
+      return startUpload(user, ip);
     case 'publish_site': {
       const result = await publish(user, args, ip);
       const verb = result.replaced ? 'Updated' : 'Published';
@@ -280,7 +327,7 @@ async function handle(message, req, user) {
         protocolVersion: PROTOCOL_VERSIONS.includes(params.protocolVersion) ? params.protocolVersion : PROTOCOL_VERSIONS[0],
         capabilities: { tools: { listChanged: false } },
         serverInfo: serverInfo(),
-        instructions: `freepages.dev publishes static websites at ${config.PUBLIC_URL}. Each site gets its own address. Use publish_site with the files of a site (index.html is the home page) and give the user the returned url. ${BUILD_NOTE} Signed in as ${user.email}.`,
+        instructions: `freepages.dev publishes static websites at ${config.PUBLIC_URL}. Each site gets its own address. Use publish_site with the files of a site (index.html is the home page) and give the user the returned url. For big or binary files, call start_upload and send them with curl instead of base64. ${BUILD_NOTE} Signed in as ${user.email}.`,
       });
     case 'ping':
       return reply({});

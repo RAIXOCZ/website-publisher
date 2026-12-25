@@ -143,11 +143,17 @@ class Budget {
     if (++this.files > config.MAX_FILES) throw new UserError('tooManyFiles', 413, {}, { limit: config.MAX_FILES });
   }
 
+  // A file sent again (a retried part) replaces the one received before.
+  release(bytes, files = 0) {
+    this.bytes = Math.max(0, this.bytes - bytes);
+    this.files = Math.max(0, this.files - files);
+  }
+
   addBytes(n) {
     this.bytes += n;
     if (this.bytes > this.maxBytes) {
       if (this.maxBytes > config.MAX_UPLOAD_MB * 1024 * 1024) throw new UserError('storageFull', 507);
-      throw new UserError('tooLarge', 413, {}, { limit: config.MAX_UPLOAD_MB });
+      throw new UserError('tooLarge', 413, {}, { limit: Math.floor(this.maxBytes / 1024 / 1024) });
     }
   }
 }
@@ -168,12 +174,24 @@ function counter(budget) {
 }
 
 // `append` adds to a file received earlier (the next part of a big file).
-async function writeFile(root, segments, source, budget, { append = false } = {}) {
+// With `offset` (where the part starts in the file), a part sent again after
+// a failed attempt replaces what that attempt wrote instead of doubling it.
+// A file sent again without `append` replaces the earlier one.
+async function writeFile(root, segments, source, budget, { append = false, offset = null } = {}) {
   const target = path.join(root, ...segments);
   if (!target.startsWith(root + path.sep)) throw new UserError('invalidPath', 400, {}, { path: segments.join('/') });
+  const before = await fsp.stat(target).catch(() => null);
   if (append) {
-    if (!fs.existsSync(target)) throw new UserError('partWithoutStart', 400, {}, { path: shortPath(segments.join('/')) });
+    if (!before) throw new UserError('partWithoutStart', 400, {}, { path: shortPath(segments.join('/')) });
+    if (offset !== null) {
+      if (before.size < offset) throw new UserError('partWithoutStart', 400, {}, { path: shortPath(segments.join('/')) });
+      if (before.size > offset) {
+        await fsp.truncate(target, offset);
+        budget.release(before.size - offset);
+      }
+    }
   } else {
+    if (before) budget.release(before.size, 1);
     budget.addFile();
     await fsp.mkdir(path.dirname(target), { recursive: true });
   }
@@ -287,7 +305,8 @@ function resetPassword(site) {
 
 // Reads a multipart request (p + f pairs, or plain files) into `raw`, adding
 // the received paths to `uploaded`. Resolves with the other form fields.
-function receiveFiles(req, raw, budget, uploaded, { append = false } = {}) {
+function receiveFiles(req, raw, budget, uploaded, { append = false, offset = null } = {}) {
+  const seen = new Set(uploaded.map((segments) => segments.join('/')));
   return new Promise((resolve, reject) => {
     const fields = {};
     let bb;
@@ -325,9 +344,12 @@ function receiveFiles(req, raw, budget, uploaded, { append = false } = {}) {
         return fail(err);
       }
       if (!segments || failed) return stream.resume();
-      if (!append) uploaded.push(segments);
+      if (!append && !seen.has(segments.join('/'))) {
+        seen.add(segments.join('/'));
+        uploaded.push(segments);
+      }
       stream.on('limit', () => fail(new UserError('tooLarge', 413, {}, { limit: config.MAX_UPLOAD_MB })));
-      writes.push(writeFile(raw, segments, stream, budget, { append }).catch(fail));
+      writes.push(writeFile(raw, segments, stream, budget, { append, offset }).catch(fail));
     });
     bb.on('filesLimit', () => fail(new UserError('tooManyFiles', 413, {}, { limit: config.MAX_FILES })));
     bb.on('error', (err) => fail(new UserError('uploadFailed', 400, {}, { reason: err.message })));
@@ -396,41 +418,59 @@ async function parseUpload(req) {
   };
 }
 
-/* ---------- uploads in parts (the admin's big sites) ---------- */
+/* ---------- uploads in parts ---------- */
 
-// A request can carry at most MAX_UPLOAD_MB (Cloudflare's limit), so the
-// admin account, which has no site limit, sends bigger sites in parts: files
-// go to an upload started with startUpload (a big file in pieces, each piece
-// after the first with append), then POST /api/sites with upload=<id>
-// publishes them like a normal upload.
+// A request can carry at most MAX_UPLOAD_MB (Cloudflare's limit), and a long
+// request fails as a whole when the connection drops for a moment. So bigger
+// sites go in parts: files go to an upload started with startUpload (a big
+// file in pieces, each piece after the first with append), then POST
+// /api/sites with upload=<id> publishes them like a normal upload. A part
+// that failed can be sent again.
+//
+// The upload id is a secret. An upload of a signed-in visitor takes parts
+// from that account only; an "open" one (started over MCP, for an agent that
+// sends files with curl, or by a visitor without an account) from anyone who
+// has the id. Only the owner can publish an upload that has one.
 const uploads = new Map();
 const UPLOAD_IDLE_MS = 60 * 60 * 1000;
-const partBytes = () => Math.min(64 * MB, Math.floor(config.MAX_UPLOAD_MB * MB * 0.8));
+const OPEN_UPLOADS_PER_KEY = 3;
+const partBytes = () => Math.min(8 * MB, Math.floor(config.MAX_UPLOAD_MB * MB * 0.8));
 
-async function startUpload(userId) {
+async function startUpload({ user = null, ip = '', open = false } = {}) {
+  // A few unfinished uploads per account or address; the oldest goes first.
+  const key = user ? `u${user.id}` : `ip${ip}`;
+  const mine = [...uploads.entries()].filter(([, u]) => u.key === key).sort((a, b) => a[1].touched - b[1].touched);
+  while (mine.length >= OPEN_UPLOADS_PER_KEY) await dropUpload(mine.shift()[0]);
+
   const id = crypto.randomUUID();
   const work = path.join(config.TMP_DIR, `parts-${id}`);
   const raw = path.join(work, 'raw');
   await fsp.mkdir(raw, { recursive: true });
-  // No upload limit, only the free space of the whole service.
-  const free = config.TOTAL_MAX_GB * 1024 * MB - storageUsed();
-  uploads.set(id, { userId, work, raw, uploaded: [], budget: new Budget(Math.max(0, free)), touched: Date.now(), busy: false });
-  return { id, partBytes: partBytes() };
+  // The admin: no upload limit, only the free space of the whole service.
+  const max = user?.is_admin ? Math.max(0, config.TOTAL_MAX_GB * 1024 * MB - storageUsed()) : config.SITE_MAX_MB * MB;
+  uploads.set(id, { userId: user?.id ?? null, key, open: open || !user, work, raw, uploaded: [], budget: new Budget(max), touched: Date.now(), busy: false });
+  return { id, partBytes: partBytes(), maxBytes: max };
 }
 
-function ownUpload(id, userId) {
+async function dropUpload(id) {
+  const upload = uploads.get(id);
+  if (!upload) return;
+  uploads.delete(id);
+  await fsp.rm(upload.work, { recursive: true, force: true }).catch(() => {});
+}
+
+// The upload `id` if `user` may send parts to it.
+function partsTarget(id, user) {
   const upload = uploads.get(String(id));
-  if (!upload || upload.userId !== userId) throw new UserError('uploadNotFound', 404);
+  if (!upload || (!upload.open && upload.userId !== (user?.id ?? null))) throw new UserError('uploadNotFound', 404);
   return upload;
 }
 
-// One part: files, or (append) the next piece of a file sent before.
-async function addUploadPart(req, id, userId, { append = false } = {}) {
-  const upload = ownUpload(id, userId);
+async function addPart(upload, receive) {
   if (upload.busy) throw new UserError('uploadBusy', 409);
   upload.busy = true;
   try {
-    await receiveFiles(req, upload.raw, upload.budget, upload.uploaded, { append });
+    await receive();
   } finally {
     upload.busy = false;
     upload.touched = Date.now();
@@ -438,23 +478,52 @@ async function addUploadPart(req, id, userId, { append = false } = {}) {
   return { files: upload.budget.files, bytes: upload.budget.bytes };
 }
 
-// Swaps the (empty) files of a publish request for those of an upload.
-async function useUpload(parsed, id, userId) {
-  const upload = ownUpload(id, userId);
+const partOffset = (value) => (value === undefined || value === null || value === '' ? null : Math.max(0, Number.parseInt(value, 10) || 0));
+
+// One part: files (multipart), or (append) the next piece of a file sent before.
+async function addUploadPart(req, id, user, { append = false, offset = null } = {}) {
+  const upload = partsTarget(id, user);
+  return addPart(upload, () => receiveFiles(req, upload.raw, upload.budget, upload.uploaded, { append, offset: partOffset(offset) }));
+}
+
+// One file as the raw request body (PUT /api/uploads/<id>/files/<path>), for
+// agents with curl. Only open uploads: the request carries no sign-in.
+async function addRawFile(req, id, relPath, { append = false, offset = null } = {}) {
+  const upload = uploads.get(String(id));
+  if (!upload || !upload.open) throw new UserError('uploadNotFound', 404);
+  if (!String(relPath || '').replace(/[\\/.\s]/g, '')) throw new UserError('emptyPath', 400);
+  const segments = cleanPath(relPath);
+  if (!segments) throw new UserError('invalidPath', 400, {}, { path: shortPath(relPath) });
+  const length = Number(req.headers['content-length']);
+  if (length > config.MAX_UPLOAD_MB * MB) throw new UserError('tooLarge', 413, {}, { limit: config.MAX_UPLOAD_MB });
+  const result = await addPart(upload, async () => {
+    await writeFile(upload.raw, segments, req, upload.budget, { append, offset: partOffset(offset) });
+    if (!append && !upload.uploaded.some((s) => s.join('/') === segments.join('/'))) upload.uploaded.push(segments);
+  });
+  return { path: segments.join('/'), ...result, maxBytes: upload.budget.maxBytes };
+}
+
+// Takes an upload out of the list to publish it; `userId` is the publisher.
+function takeUpload(id, userId) {
+  const upload = uploads.get(String(id));
+  if (!upload || (upload.userId !== null && upload.userId !== userId)) throw new UserError('uploadNotFound', 404);
   if (upload.busy) throw new UserError('uploadBusy', 409);
   uploads.delete(String(id));
-  await parsed.cleanup();
   const cleanup = () => fsp.rm(upload.work, { recursive: true, force: true }).catch(() => {});
-  return { ...parsed, work: upload.work, raw: upload.raw, uploaded: upload.uploaded, budget: upload.budget, cleanup };
+  return { work: upload.work, raw: upload.raw, uploaded: upload.uploaded, budget: upload.budget, cleanup };
+}
+
+// Swaps the (empty) files of a publish request for those of an upload.
+async function useUpload(parsed, id, userId) {
+  const upload = takeUpload(id, userId);
+  await parsed.cleanup();
+  return { ...parsed, ...upload };
 }
 
 // Unfinished uploads are dropped after an hour without a new part.
 async function cleanupUploads() {
   for (const [id, upload] of uploads) {
-    if (!upload.busy && Date.now() - upload.touched > UPLOAD_IDLE_MS) {
-      uploads.delete(id);
-      await fsp.rm(upload.work, { recursive: true, force: true }).catch(() => {});
-    }
+    if (!upload.busy && Date.now() - upload.touched > UPLOAD_IDLE_MS) await dropUpload(id);
   }
 }
 
@@ -466,13 +535,19 @@ function isBase64(text) {
   return /^[A-Za-z0-9+/_-]*={0,2}$/.test(s) && s.replace(/=+$/, '').length % 4 !== 1;
 }
 
-async function uploadFromFiles(files, { name = '', keep = [] } = {}) {
-  const work = path.join(config.TMP_DIR, `up-${crypto.randomUUID()}`);
-  const raw = path.join(work, 'raw');
-  await fsp.mkdir(raw, { recursive: true });
-  const budget = new Budget();
-  const uploaded = [];
-  const cleanup = () => fsp.rm(work, { recursive: true, force: true }).catch(() => {});
+// With `upload` (from takeUpload), the files are added to the files sent
+// to that upload before.
+async function uploadFromFiles(files, { name = '', keep = [], upload = null } = {}) {
+  let work, raw, budget, uploaded, cleanup;
+  if (upload) ({ work, raw, budget, uploaded, cleanup } = upload);
+  else {
+    work = path.join(config.TMP_DIR, `up-${crypto.randomUUID()}`);
+    raw = path.join(work, 'raw');
+    await fsp.mkdir(raw, { recursive: true });
+    budget = new Budget();
+    uploaded = [];
+    cleanup = () => fsp.rm(work, { recursive: true, force: true }).catch(() => {});
+  }
   try {
     for (const file of Array.isArray(files) ? files : []) {
       if (!String(file?.path ?? '').replace(/[\\/.\s]/g, '')) throw new UserError('emptyPath', 400);
@@ -482,13 +557,16 @@ async function uploadFromFiles(files, { name = '', keep = [] } = {}) {
       if (file.encoding === 'base64' && !isBase64(content)) throw new UserError('invalidBase64', 400, {}, { path: shortPath(file.path) });
       const data = Buffer.from(content, file.encoding === 'base64' ? 'base64' : 'utf8');
       await writeFile(raw, segments, Readable.from([data]), budget);
-      uploaded.push(segments);
+      if (!uploaded.some((s) => s.join('/') === segments.join('/'))) uploaded.push(segments);
     }
   } catch (err) {
     await cleanup();
     throw err;
   }
-  return { work, raw, uploaded, keep, budget, cleanup, fields: { name, exact: true } };
+  // Files sent to an upload keep their folders as they are; a lone .zip is
+  // extracted (and a single top folder in it unwrapped).
+  const lone = uploaded.length === 1 && /\.zip$/i.test(uploaded[0].at(-1));
+  return { work, raw, uploaded, keep, budget, cleanup, fields: { name, exact: !(upload && lone) } };
 }
 
 /**
@@ -1273,6 +1351,8 @@ module.exports = {
   whoami,
   startUpload,
   addUploadPart,
+  addRawFile,
+  takeUpload,
   useUpload,
   cleanupUploads,
   partBytes,

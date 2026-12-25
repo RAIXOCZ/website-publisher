@@ -270,7 +270,30 @@ async function addFiles(files, dest = '') {
   const loneZip = emptyTree && !dest && files.length === 1 && /\.zip$/i.test(files[0].name);
   const unzip = loneZip && (await askZip(files[0].name)) === 'extract';
   if (state.files.length === 0) prefillName(loneZip ? files[0].name : '');
+  if (unzip && (await extractHere(files[0]))) return;
   await putFiles(files.map((file) => ({ path: joinPath(dest, file.name), file, ...(unzip ? { unzip: true } : {}) })));
+}
+
+// Extracts a .zip right here, into the tree like a dropped folder. False when
+// this browser can't (the server extracts it when publishing then).
+async function extractHere(zip) {
+  const max = state.config.unlimited ? Infinity : state.config.siteMaxMb * 1024 * 1024;
+  toast(t('zip.extracting', { name: zip.name }));
+  const result = await readZip(zip, max);
+  if (!result) return false;
+  if (result.tooBig) {
+    showError(t('err.tooBig', { size: formatBytes(result.tooBig), limit: state.config.siteMaxMb }));
+    return true;
+  }
+  if (!result.length) {
+    showError(t('err.noFiles'));
+    return true;
+  }
+  // Everything in one top folder (a zipped "my-site/"): its contents are the site.
+  const top = result[0].path.split('/')[0];
+  const wrapped = result.every((f) => f.path.startsWith(`${top}/`));
+  await putFiles(result.map(({ path, file }) => ({ path: wrapped ? path.slice(top.length + 1) : path, file })));
+  return true;
 }
 
 // Replaces everything inside folder `dir` ('' = the whole site) with a picked folder's contents.
@@ -901,7 +924,7 @@ async function upload(files, name, { replace = false, password = '', base = '', 
     identity,
     exact: Boolean(state.edit),
     unzip: shouldUnzip(files),
-    partBytes: state.config.partBytes, // the admin: big uploads go in parts
+    partBytes: state.config.partBytes, // bigger uploads go in parts
     onProgress: (p) => {
       const pct = Math.round(p * 100);
       els.bar.style.width = `${pct}%`;

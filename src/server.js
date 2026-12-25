@@ -105,9 +105,9 @@ function clientConfig(req) {
     whitelisted: accounts.isWhitelisted(ipOf(req)),
     maxUploadMb: config.MAX_UPLOAD_MB,
     siteMaxMb: config.SITE_MAX_MB,
-    // The admin account: no site limit, big uploads go in parts of this size.
+    // The admin account has no site limit. Uploads bigger than this go in parts.
     unlimited: Boolean(user?.is_admin),
-    partBytes: user?.is_admin ? sites.partBytes() : null,
+    partBytes: sites.partBytes(),
     accountMaxMb: config.ACCOUNT_MAX_MB,
     urlTemplate: sites.siteUrl('{name}'),
     previewMinutes: config.PREVIEW_MINUTES,
@@ -537,21 +537,16 @@ api.get('/check-name', (req, res) => {
  *  - everyone else: give e-mail + name; the site goes live after the e-mail link
  *  - preview=1: anyone, a temporary preview-xxxxxx site for PREVIEW_MINUTES
  */
-// The admin account has no size limits; its uploads bigger than one request
-// can carry go in parts. For everyone else these addresses do not exist.
-const unlimitedUser = (req) => {
-  const user = accounts.currentUser(req);
-  return user?.is_admin ? user : null;
-};
+// Uploads in parts (see sites.startUpload): bigger sites, and files an agent
+// sends with curl after starting an upload over MCP.
 api.post('/uploads', async (req, res) => {
-  const user = unlimitedUser(req);
-  if (!user) return fail(req, res, 404, 'notFound');
-  res.json(await sites.startUpload(user.id));
+  const user = accounts.currentUser(req);
+  if (accounts.isBlocked(user)) return fail(req, res, 403, 'uploadsBlocked');
+  res.json(await sites.startUpload({ user, ip: ipOf(req) }));
 });
 api.post('/uploads/:id', async (req, res) => {
-  const user = unlimitedUser(req);
-  if (!user) return fail(req, res, 404, 'notFound');
-  res.json(await sites.addUploadPart(req, req.params.id, user.id, { append: req.query.append === '1' }));
+  const user = accounts.currentUser(req);
+  res.json(await sites.addUploadPart(req, req.params.id, user, { append: req.query.append === '1', offset: req.query.offset }));
 });
 
 api.post('/sites', async (req, res) => {
@@ -565,8 +560,8 @@ api.post('/sites', async (req, res) => {
   }
   let upload = await sites.parseUpload(req);
   try {
-    // Files sent before in parts (the admin account's big sites).
-    if (upload.fields.upload) upload = await sites.useUpload(upload, upload.fields.upload, unlimitedUser(req)?.id);
+    // Files sent before in parts.
+    if (upload.fields.upload) upload = await sites.useUpload(upload, upload.fields.upload, user?.id ?? null);
     const f = upload.fields;
     let base = null;
     if (f.base) {
@@ -1100,6 +1095,19 @@ api.post('/oauth/requests/:id/email', json, async (req, res) => {
 });
 
 api.use((req, res) => fail(req, res, 404, 'notFound'));
+// One file as the request body, into an upload an agent started over MCP:
+// curl -T file https://…/api/uploads/<id>/files/<path>. The secret upload id
+// is the permission, no sign-in or cookies, so it stays outside the API's
+// same-origin check.
+app.put('/api/uploads/:id/files/*path', securityHeaders, async (req, res) => {
+  try {
+    const relPath = [].concat(req.params.path).join('/');
+    res.json(await sites.addRawFile(req, req.params.id, relPath, { append: req.query.append === '1', offset: req.query.offset }));
+  } catch (err) {
+    req.resume(); // read the rest of the body, so the client gets the answer
+    throw err;
+  }
+});
 app.use('/api', api);
 mcp.mount(app, express);
 

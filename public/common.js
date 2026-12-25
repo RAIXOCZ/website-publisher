@@ -395,6 +395,78 @@ function cleanFiles(files) {
 }
 
 /**
+ * Extracts a .zip in the browser, so its files can be shown, edited and sent
+ * in parts like a dropped folder. Resolves with [{ path, file }], with
+ * { tooBig: bytes } when the contents are over `maxBytes`, or with null when
+ * this browser or this .zip can't do it (the server extracts it then).
+ */
+async function readZip(zip, maxBytes = Infinity) {
+  try {
+    new DecompressionStream('deflate-raw');
+  } catch {
+    return null;
+  }
+  try {
+    const bytes = async (from, to) => new DataView(await zip.slice(from, to).arrayBuffer());
+    const tailSize = Math.min(zip.size, 22 + 65535);
+    const tail = await bytes(zip.size - tailSize, zip.size);
+    let end = -1;
+    for (let i = tailSize - 22; i >= 0; i--) {
+      if (tail.getUint32(i, true) === 0x06054b50) {
+        end = i;
+        break;
+      }
+    }
+    if (end < 0) return null;
+    const count = tail.getUint16(end + 10, true);
+    const dirSize = tail.getUint32(end + 12, true);
+    const dirOffset = tail.getUint32(end + 16, true);
+    if (count === 0xffff || dirSize === 0xffffffff || dirOffset === 0xffffffff) return null; // ZIP64
+    const dir = await bytes(dirOffset, dirOffset + dirSize);
+    const utf8 = new TextDecoder('utf-8', { fatal: true });
+    const latin1 = new TextDecoder('latin1');
+    const entries = [];
+    let total = 0;
+    for (let p = 0, n = 0; n < count; n++) {
+      if (dir.getUint32(p, true) !== 0x02014b50) return null;
+      const flags = dir.getUint16(p + 8, true);
+      const method = dir.getUint16(p + 10, true);
+      const packed = dir.getUint32(p + 20, true);
+      const size = dir.getUint32(p + 24, true);
+      const nameLength = dir.getUint16(p + 28, true);
+      const skip = dir.getUint16(p + 30, true) + dir.getUint16(p + 32, true);
+      const local = dir.getUint32(p + 42, true);
+      const raw = new Uint8Array(dir.buffer, dir.byteOffset + p + 46, nameLength);
+      let name;
+      try {
+        name = utf8.decode(raw);
+      } catch {
+        name = latin1.decode(raw);
+      }
+      p += 46 + nameLength + skip;
+      name = name.replace(/\\/g, '/');
+      if (name.endsWith('/') || /(^|\/)__MACOSX\//i.test(name) || /(^|\/)\._[^/]*$/.test(name)) continue;
+      if (flags & 1 || (method !== 0 && method !== 8) || packed === 0xffffffff || size === 0xffffffff) return null; // encrypted, other compression, ZIP64
+      total += size;
+      entries.push({ name, method, packed, local });
+    }
+    if (total > maxBytes) return { tooBig: total };
+    const files = [];
+    for (const entry of entries) {
+      const head = await bytes(entry.local, entry.local + 30);
+      if (head.getUint32(0, true) !== 0x04034b50) return null;
+      const start = entry.local + 30 + head.getUint16(26, true) + head.getUint16(28, true);
+      let blob = zip.slice(start, start + entry.packed);
+      if (entry.method === 8) blob = await new Response(blob.stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob();
+      files.push({ path: entry.name, file: new File([blob], entry.name.split('/').pop()) });
+    }
+    return files;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Uploads a site. `files` are [{ path, file }] for new files and
  * [{ path, from }] for files kept from the existing site `base`.
  * Resolves with { status, data } whatever the outcome, so callers can react
@@ -441,10 +513,22 @@ async function uploadSite({ files, name, overwrite = false, password = '', previ
 }
 
 // Sends files in requests of at most `partBytes`; a bigger file goes in
-// pieces, each one after the first appended to it. Resolves with { id } or
-// { error: { status, data } }.
+// pieces, each one after the first appended to it. A request that fails on
+// the way (a dropped connection, a proxy giving up) is sent again, a couple
+// of times. Resolves with { id } or { error: { status, data } }.
+const RETRY_STATUS = new Set([0, 408, 409, 425, 429, 499, 500, 502, 503, 504, 520, 521, 522, 523, 524]);
+async function postWithRetry(url, makeForm, onProgress) {
+  let res;
+  for (const wait of [0, 1500, 4000]) {
+    if (wait) await new Promise((r) => setTimeout(r, wait));
+    res = await postForm(url, makeForm(), onProgress);
+    if (!RETRY_STATUS.has(res.status)) return res;
+  }
+  return res;
+}
+
 async function uploadInParts(files, partBytes, onProgress) {
-  const start = await postForm('/api/uploads', new FormData());
+  const start = await postWithRetry('/api/uploads', () => new FormData());
   if (start.status !== 200) return { error: start };
   const { id } = start.data;
   const total = files.reduce((sum, f) => sum + f.file.size, 0);
@@ -453,7 +537,7 @@ async function uploadInParts(files, partBytes, onProgress) {
   let group = [];
   let groupBytes = 0;
   const flush = () => {
-    if (group.length) requests.push({ items: group, bytes: groupBytes, append: false });
+    if (group.length) requests.push({ items: group, bytes: groupBytes, offset: null });
     group = [];
     groupBytes = 0;
   };
@@ -462,7 +546,7 @@ async function uploadInParts(files, partBytes, onProgress) {
       for (let offset = 0; offset < file.size; offset += partBytes) {
         const piece = file.slice(offset, Math.min(file.size, offset + partBytes));
         flush();
-        requests.push({ items: [{ path, file: piece, filename: file.name }], bytes: piece.size, append: offset > 0 });
+        requests.push({ items: [{ path, file: piece, filename: file.name }], bytes: piece.size, offset });
       }
       continue;
     }
@@ -473,13 +557,17 @@ async function uploadInParts(files, partBytes, onProgress) {
   flush();
   let done = 0;
   for (const request of requests) {
-    const form = new FormData();
-    for (const { path, file, filename } of request.items) {
-      form.append('p', path);
-      form.append('f', file, filename);
-    }
-    const url = `/api/uploads/${encodeURIComponent(id)}${request.append ? '?append=1' : ''}`;
-    const res = await postForm(url, form, (p) => onProgress?.((done + p * request.bytes) / total));
+    const makeForm = () => {
+      const form = new FormData();
+      for (const { path, file, filename } of request.items) {
+        form.append('p', path);
+        form.append('f', file, filename);
+      }
+      return form;
+    };
+    // A later piece says where it starts, so a piece sent again replaces itself.
+    const query = request.offset ? `?append=1&offset=${request.offset}` : '';
+    const res = await postWithRetry(`/api/uploads/${encodeURIComponent(id)}${query}`, makeForm, (p) => onProgress?.((done + p * request.bytes) / total));
     if (res.status !== 200) return { error: res };
     done += request.bytes;
   }
