@@ -209,7 +209,7 @@ async function filesOf(user, args, { name = '', keep = [] } = {}) {
       throw err;
     }
   }
-  return sites.uploadFromFiles(given, { name, keep, upload });
+  return sites.uploadFromFiles(given, { name, keep, upload, user });
 }
 
 const fileLines = (listing) => listing.files.map((f) => `  ${f.sha256}  ${f.size}  ${f.path}`).join('\n') || '  (no files)';
@@ -253,10 +253,10 @@ async function preview(user, args, ip) {
 // An upload the agent fills with curl (no sign-in needed: the id is secret).
 async function startUpload(user, ip) {
   assertCanEdit(user);
-  const { id, maxBytes, idleSeconds } = await sites.startUpload({ user, ip, open: true });
+  const { id, maxBytes, unlimited, idleSeconds } = await sites.startUpload({ user, ip, open: true });
   const url = `${config.PUBLIC_URL}/api/uploads/${id}/files`;
-  const mb = (n) => `${Math.floor(n / 1024 / 1024)} MB`;
-  const result = { upload_id: id, url, maxBytes, maxRequestBytes: config.MAX_UPLOAD_MB * 1024 * 1024, expiresAfterIdleSeconds: idleSeconds };
+  const mb = (n) => (n == null ? '?' : `${Math.floor(n / 1024 / 1024)} MB`);
+  const result = { upload_id: id, url, maxBytes, unlimited, maxRequestBytes: config.MAX_UPLOAD_MB * 1024 * 1024, expiresAfterIdleSeconds: idleSeconds };
   const text = [
     `Upload started: upload_id "${id}". It expires ${idleSeconds} seconds after its last request, so send the files right away, in one command if you can.`,
     `1. Send each file as the body of a PUT request to ${url}/<path inside the site>; the answer gives its size and sha256:`,
@@ -265,7 +265,7 @@ async function startUpload(user, ip) {
     `  Or zipped as one file (extracted when published): (cd dist && zip -qr ../site.zip .) && curl -fsS -T site.zip ${url}/site.zip`,
     `2. Check what the upload holds with list_upload_files (or curl -fsS ${url}): path, size and sha256 of each file, and a fingerprint. Compare with your local files (sha256sum). A file sent by mistake: curl -fsS -X DELETE ${url}/<path>.`,
     `3. Publish with publish_site (name, upload_id "${id}", upload_fingerprint from step 2) or create_preview. With the fingerprint nothing is published if the files changed after you checked them.`,
-    `Limits: ${mb(maxBytes)} in total, ${mb(result.maxRequestBytes)} per request (a bigger file goes in pieces: the first one as usual, the next ones with ?append=1&offset=<bytes sent before>). Paths with spaces or special characters must be URL-encoded. The URL works without sign-in, so do not share it.`,
+    `${unlimited ? `Limits: none for this account (only the free disk space, ${mb(maxBytes)} now), but` : `Limits: ${mb(maxBytes)} in total,`} ${mb(result.maxRequestBytes)} per request through the proxy (a bigger file goes in pieces: the first one as usual, the next ones with ?append=1&offset=<bytes sent before>). Paths with spaces or special characters must be URL-encoded. The URL works without sign-in, so do not share it.`,
   ].join('\n');
   return [text, result];
 }

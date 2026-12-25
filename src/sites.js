@@ -133,14 +133,15 @@ function cleanPath(raw) {
 }
 
 class Budget {
-  constructor(maxBytes = config.MAX_UPLOAD_MB * 1024 * 1024) {
+  constructor(maxBytes = config.MAX_UPLOAD_MB * 1024 * 1024, { unlimited = false } = {}) {
     this.files = 0;
     this.bytes = 0;
     this.maxBytes = maxBytes;
+    this.unlimited = unlimited; // the admin: no file count limit, only the free disk space
   }
 
   addFile() {
-    if (++this.files > config.MAX_FILES) throw new UserError('tooManyFiles', 413, {}, { limit: config.MAX_FILES });
+    if (++this.files > config.MAX_FILES && !this.unlimited) throw new UserError('tooManyFiles', 413, {}, { limit: config.MAX_FILES });
   }
 
   // A file sent again (a retried part) replaces the one received before.
@@ -152,7 +153,7 @@ class Budget {
   addBytes(n) {
     this.bytes += n;
     if (this.bytes > this.maxBytes) {
-      if (this.maxBytes > config.MAX_UPLOAD_MB * 1024 * 1024) throw new UserError('storageFull', 507);
+      if (this.unlimited || this.maxBytes > config.MAX_UPLOAD_MB * 1024 * 1024) throw new UserError('storageFull', 507);
       throw new UserError('tooLarge', 413, {}, { limit: Math.floor(this.maxBytes / 1024 / 1024) });
     }
   }
@@ -301,6 +302,19 @@ function resetPassword(site) {
   return password;
 }
 
+// The admin account has no limits: an upload of it may take the disk's free
+// space, less a reserve so the service keeps running.
+const DISK_RESERVE = 512 * 1024 * 1024;
+async function adminBudget() {
+  let free = Infinity;
+  try {
+    const disk = await fsp.statfs(config.DATA_DIR);
+    free = Math.max(0, disk.bavail * disk.bsize - DISK_RESERVE);
+  } catch {}
+  return new Budget(free, { unlimited: true });
+}
+const budgetFor = (user) => (user?.is_admin ? adminBudget() : new Budget());
+
 /* ---------- reading uploads ---------- */
 
 // Reads a multipart request (p + f pairs, or plain files) into `raw`, adding
@@ -313,7 +327,9 @@ function receiveFiles(req, raw, budget, uploaded, { append = false, offset = nul
     try {
       bb = Busboy({
         headers: req.headers,
-        limits: { files: config.MAX_FILES, fileSize: config.MAX_UPLOAD_MB * 1024 * 1024, fields: config.MAX_FILES + 20, fieldSize: 5 * 1024 * 1024 },
+        limits: budget.unlimited
+          ? { fieldSize: 5 * 1024 * 1024 }
+          : { files: config.MAX_FILES, fileSize: config.MAX_UPLOAD_MB * 1024 * 1024, fields: config.MAX_FILES + 20, fieldSize: 5 * 1024 * 1024 },
       });
     } catch {
       return reject(new UserError('expectedUpload'));
@@ -367,11 +383,11 @@ function receiveFiles(req, raw, budget, uploaded, { append = false, offset = nul
  *   base (site to copy kept files from) and keep (JSON [{ path, from }]),
  *   then pairs of p (relative path) + f (file), or just files.
  */
-async function parseUpload(req) {
+async function parseUpload(req, { user = null } = {}) {
   const work = path.join(config.TMP_DIR, `up-${crypto.randomUUID()}`);
   const raw = path.join(work, 'raw');
   await fsp.mkdir(raw, { recursive: true });
-  const budget = new Budget();
+  const budget = await budgetFor(user);
   const uploaded = [];
   const cleanup = () => fsp.rm(work, { recursive: true, force: true }).catch(() => {});
 
@@ -450,11 +466,11 @@ async function startUpload({ user = null, ip = '', open = false } = {}) {
   const work = path.join(config.TMP_DIR, `parts-${id}`);
   const raw = path.join(work, 'raw');
   await fsp.mkdir(raw, { recursive: true });
-  // The admin: no upload limit, only the free space of the whole service.
-  const max = user?.is_admin ? Math.max(0, config.TOTAL_MAX_GB * 1024 * MB - storageUsed()) : config.SITE_MAX_MB * MB;
+  // The admin: no upload limit, only the free disk space.
+  const budget = user?.is_admin ? await adminBudget() : new Budget(config.SITE_MAX_MB * MB);
   const idleMs = open ? config.UPLOAD_IDLE_SECONDS * 1000 : PAGE_IDLE_MS;
-  uploads.set(id, { userId: user?.id ?? null, key, open: open || !user, idleMs, work, raw, uploaded: [], budget: new Budget(max), touched: Date.now(), busy: false });
-  return { id, partBytes: partBytes(), maxBytes: max, idleSeconds: idleMs / 1000 };
+  uploads.set(id, { userId: user?.id ?? null, key, open: open || !user, idleMs, work, raw, uploaded: [], budget, touched: Date.now(), busy: false });
+  return { id, partBytes: partBytes(), maxBytes: Number.isFinite(budget.maxBytes) ? budget.maxBytes : null, unlimited: budget.unlimited, idleSeconds: idleMs / 1000 };
 }
 
 async function dropUpload(id) {
@@ -531,7 +547,7 @@ async function addRawFile(req, id, relPath, { append = false, offset = null } = 
   const upload = openTarget(id);
   const segments = uploadPath(relPath);
   const length = Number(req.headers['content-length']);
-  if (length > config.MAX_UPLOAD_MB * MB) throw new UserError('tooLarge', 413, {}, { limit: config.MAX_UPLOAD_MB });
+  if (!upload.budget.unlimited && length > config.MAX_UPLOAD_MB * MB) throw new UserError('tooLarge', 413, {}, { limit: config.MAX_UPLOAD_MB });
   let file;
   const result = await addPart(upload, async () => {
     await writeFile(upload.raw, segments, req, upload.budget, { append, offset: partOffset(offset) });
@@ -539,7 +555,7 @@ async function addRawFile(req, id, relPath, { append = false, offset = null } = 
     const target = path.join(upload.raw, ...segments);
     file = { path: segments.join('/'), size: (await fsp.stat(target)).size, sha256: await fileHash(target) };
   });
-  return { ...file, totalFiles: result.files, totalBytes: result.bytes, maxBytes: upload.budget.maxBytes };
+  return { ...file, totalFiles: result.files, totalBytes: result.bytes };
 }
 
 // Removes a file sent by mistake (DELETE /api/uploads/<id>/files/<path>).
@@ -628,14 +644,14 @@ function isBase64(text) {
 
 // With `upload` (from takeUpload), the files are added to the files sent
 // to that upload before.
-async function uploadFromFiles(files, { name = '', keep = [], upload = null } = {}) {
+async function uploadFromFiles(files, { name = '', keep = [], upload = null, user = null } = {}) {
   let work, raw, budget, uploaded, cleanup;
   if (upload) ({ work, raw, budget, uploaded, cleanup } = upload);
   else {
     work = path.join(config.TMP_DIR, `up-${crypto.randomUUID()}`);
     raw = path.join(work, 'raw');
     await fsp.mkdir(raw, { recursive: true });
-    budget = new Budget();
+    budget = await budgetFor(user);
     uploaded = [];
     cleanup = () => fsp.rm(work, { recursive: true, force: true }).catch(() => {});
   }
@@ -667,7 +683,7 @@ async function uploadFromFiles(files, { name = '', keep = [], upload = null } = 
 async function assemble(upload, { baseDir = null } = {}) {
   const { raw, work, uploaded, keep, fields } = upload;
   if (keep.length && baseDir) {
-    for (const entry of keep.slice(0, config.MAX_FILES)) {
+    for (const entry of upload.budget?.unlimited ? keep : keep.slice(0, config.MAX_FILES)) {
       const to = cleanPath(entry?.path);
       const from = cleanPath(entry?.from);
       if (!to || !from) continue;
@@ -691,7 +707,8 @@ async function assemble(upload, { baseDir = null } = {}) {
     fallbackName = uploaded[0].at(-1);
     content = path.join(work, 'zip');
     await fsp.mkdir(content);
-    await extractZip(path.join(raw, ...uploaded[0]), content, new Budget(Math.max(upload.budget.maxBytes, config.MAX_UPLOAD_MB * MB)));
+    const unlimited = Boolean(upload.budget?.unlimited);
+    await extractZip(path.join(raw, ...uploaded[0]), content, new Budget(unlimited ? Infinity : Math.max(upload.budget.maxBytes, config.MAX_UPLOAD_MB * MB), { unlimited }));
   }
   let dir = content;
   let wrapper = null;
@@ -714,7 +731,9 @@ const MB = 1024 * 1024;
 
 // Bytes used by everything stored: published sites and deleted ones that
 // are kept until purged.
-const storageUsed = () => one('SELECT COALESCE(SUM(bytes), 0) AS n FROM sites')?.n || 0;
+// What TOTAL_MAX_GB counts: everything but the admin account's sites, which have no limit.
+const storageUsed = () =>
+  one('SELECT COALESCE(SUM(bytes), 0) AS n FROM sites WHERE user_id IS NULL OR user_id NOT IN (SELECT id FROM users WHERE is_admin = 1)')?.n || 0;
 const accountUsed = (userId) => one('SELECT COALESCE(SUM(bytes), 0) AS n FROM sites WHERE user_id = ? AND deleted_at IS NULL', userId)?.n || 0;
 
 // Who is signed in, for the API (GET /api/whoami) and MCP (get_account):
@@ -744,8 +763,8 @@ function usage(userId) {
 
 /**
  * Refuses content that would break a limit: SITE_MAX_MB per site and
- * ACCOUNT_MAX_MB per account (the admin account has neither) and
- * TOTAL_MAX_GB for the whole service. `replacing` is the site whose current
+ * ACCOUNT_MAX_MB per account and TOTAL_MAX_GB for the whole service (the
+ * admin account has none of them; only the free disk space). `replacing` is the site whose current
  * files go away.
  */
 async function assertQuota(dir, { ownerId = null, replacing = null } = {}) {
@@ -755,7 +774,7 @@ async function assertQuota(dir, { ownerId = null, replacing = null } = {}) {
     throw new UserError('siteTooLarge', 413, {}, { size: (bytes / MB).toFixed(1), limit: config.SITE_MAX_MB });
   }
   const freed = replacing ? replacing.bytes : 0;
-  if (storageUsed() - freed + bytes > config.TOTAL_MAX_GB * 1024 * MB) throw new UserError('storageFull', 507);
+  if (!owner?.is_admin && storageUsed() - freed + bytes > config.TOTAL_MAX_GB * 1024 * MB) throw new UserError('storageFull', 507);
   if (owner && !owner.is_admin) {
     const used = accountUsed(owner.id) - (replacing && replacing.user_id === owner.id && !replacing.deleted_at ? freed : 0);
     if (used + bytes > config.ACCOUNT_MAX_MB * MB) {

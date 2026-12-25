@@ -558,7 +558,7 @@ api.post('/sites', async (req, res) => {
     if (auth.tooManyAttempts(req)) return fail(req, res, 429, 'tooManyAttempts');
     if (!auth.publishAllowed(req)) return fail(req, res, 429, 'tooManyUploads');
   }
-  let upload = await sites.parseUpload(req);
+  let upload = await sites.parseUpload(req, { user });
   try {
     // Files sent before in parts.
     if (upload.fields.upload) upload = await sites.useUpload(upload, upload.fields.upload, user?.id ?? null);

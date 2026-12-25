@@ -173,3 +173,25 @@ test('an upload an agent fills with curl expires UPLOAD_IDLE_SECONDS after its l
   expect(late.isError).toBe(true);
   expect(late.content[0].text).toContain('vypršelo');
 });
+
+test('the admin account has no limit over MCP either', async ({ page }) => {
+  await signInAsAdmin(page, BASE);
+  const { token } = await (await page.request.post('/api/me/tokens', { headers: HEADERS, data: { name: unique('admin-mcp') } })).json();
+  const auth = { Authorization: `Bearer ${token}` };
+  const call = async (name, args = {}) =>
+    (await (await page.request.post('/mcp', { headers: auth, data: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } } })).json()).result;
+  const started = await call('start_upload');
+  expect(started.structuredContent.unlimited).toBe(true);
+  expect(started.content[0].text).toContain('Limits: none for this account');
+  const { upload_id: id, url } = started.structuredContent;
+  // 3 MB: over the 1 MB site limit, the 2 MB account limit and what one request may carry.
+  const crypto = require('crypto');
+  for (const name of ['a.bin', 'b.bin']) expect((await page.request.put(`${url}/${name}`, { data: crypto.randomBytes(1536 * KB) })).status()).toBe(200);
+  const name = unique('admin-mcp');
+  const published = await call('publish_site', { name, upload_id: id, files: [{ path: 'index.html', content: '<h1>Admin</h1>' }] });
+  expect(published.isError, published.content[0].text).toBe(false);
+  expect((await page.request.get(`/${name}/b.bin`)).status()).toBe(200);
+  // Files given inline count against no limit either.
+  const inline = await call('publish_site', { name: unique('admin-inline'), files: [{ path: 'index.html', content: crypto.randomBytes(1200 * KB).toString('base64'), encoding: 'base64' }] });
+  expect(inline.isError, inline.content[0].text).toBe(false);
+});
