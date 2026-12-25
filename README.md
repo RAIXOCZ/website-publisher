@@ -58,13 +58,14 @@ Sites that existed before accounts were introduced are moved to the `ADMIN_EMAIL
 | `RETENTION_DAYS` | `90` | How long deleted sites and accounts are kept before they are purged. |
 | `AUDIT_DAYS` | `365` | Activity history entries are deleted after this. |
 | `PREVIEW_MINUTES` | `5` | Lifetime of previews. |
+| `UPLOAD_IDLE_SECONDS` | `60` | An upload an agent started over MCP (`start_upload`) expires this long after its last request. |
 | `PUBLIC_URL` | `http://localhost:3000` | Address of the publisher as the browser sees it, e.g. `https://freepages.dev`. Secure cookies are enabled when it starts with `https`. |
 | `SITE_DOMAIN` | empty | Empty: sites live at `PUBLIC_URL/<name>/`. Set to `freepages.dev`: sites live at `https://<name>.freepages.dev/` and the path URLs redirect there. |
 | `PUBLISH_PER_HOUR` | `60` | Anonymous uploads allowed per IP address per hour (signed-in users and the admin are not limited). |
 | `EMAILS_PER_HOUR` | `10` | E-mails per IP address and per recipient per hour. |
 | `REPORTS_PER_HOUR` | `10` | Content reports (the /nahlasit form) per IP address per hour. |
 | `MAX_UPLOAD_MB` | `100` | Upload limit. Cloudflare Free/Pro rejects request bodies over 100 MB anyway. |
-| `SITE_MAX_MB` | `50` | Largest size of one site (after unpacking a `.zip` and together with kept files). The admin account has no site limit. Uploads bigger than one part (8 MB at most) are sent in parts (`POST /api/uploads`, then `POST /api/uploads/<id>` with files, `?append=1&offset=<bytes>` for the next piece of a big file, then `POST /api/sites` with `upload=<id>`); the web page does this by itself, extracts a `.zip` in the browser and sends a failed part again. Over MCP, `start_upload` gives an agent a URL for `curl -T file …/api/uploads/<id>/files/<path>`, then `publish_site` with `upload_id`. |
+| `SITE_MAX_MB` | `50` | Largest size of one site (after unpacking a `.zip` and together with kept files). The admin account has no site limit. Uploads bigger than one part (8 MB at most) are sent in parts (`POST /api/uploads`, then `POST /api/uploads/<id>` with files, `?append=1&offset=<bytes>` for the next piece of a big file, then `POST /api/sites` with `upload=<id>`); the web page does this by itself, extracts a `.zip` in the browser and sends a failed part again. Over MCP, `start_upload` gives an agent a URL for `curl -T file …/api/uploads/<id>/files/<path>` (each answer has the file's size and SHA-256; `GET …/files` lists them all with a fingerprint, `DELETE …/files/<path>` removes one), `list_upload_files` lists them too, then `publish_site` with `upload_id` and `upload_fingerprint` publishes only if nothing changed since. |
 | `ACCOUNT_MAX_MB` | `100` | All sites of one account together (deleted sites don't count; the admin account has no limit). |
 | `TOTAL_MAX_GB` | `20` | Everything the service stores, including deleted sites kept until purged. When full, uploads get HTTP 507. |
 | `ADMIN_NOTIFY` | `review` | E-mail `ADMIN_EMAIL` about sites waiting for review, new or changed (`review`), also about every new site (`all`), or never (`off`). Not sent for the admin's own sites. |

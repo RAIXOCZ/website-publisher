@@ -183,7 +183,7 @@ test('MCP: an agent sends big binary files with curl to an upload, then publishe
   const video = crypto.randomBytes(3 * 1024 * 1024);
   const put = await request.put(`${url}/media/video.mp4`, { data: video });
   expect(put.status(), await put.text()).toBe(200);
-  expect(await put.json()).toMatchObject({ path: 'media/video.mp4', files: 1, bytes: video.length });
+  expect(await put.json()).toMatchObject({ path: 'media/video.mp4', size: video.length, totalFiles: 1, totalBytes: video.length });
   // A big file in pieces: the next piece says where it starts; sent twice, it is written once.
   const font = crypto.randomBytes(300 * 1024);
   expect((await request.put(`${url}/fonts/a.woff2`, { data: font.subarray(0, 100 * 1024) })).status()).toBe(200);
@@ -192,13 +192,36 @@ test('MCP: an agent sends big binary files with curl to an upload, then publishe
   expect((await request.put(`${BASE}/api/uploads/nope/files/x.bin`, { data: Buffer.from('x') })).status()).toBe(404);
   expect((await request.put(`${url}/..%2F..%2Fx.bin`, { data: Buffer.from('x') })).status()).toBe(400);
 
+  // Each answer gives the size and SHA-256; a file sent by mistake can be removed.
+  expect((await put.json()).sha256).toBe(crypto.createHash('sha256').update(video).digest('hex'));
+  expect((await request.put(`${url}/oops.txt`, { data: Buffer.from('oops') })).status()).toBe(200);
+  expect((await request.delete(`${url}/oops.txt`)).status()).toBe(200);
+  expect((await request.delete(`${url}/oops.txt`)).status()).toBe(404);
+
+  // The list: sizes, SHA-256 and a fingerprint, over MCP and with curl.
+  const listed = await call('list_upload_files', { upload_id: id });
+  expect(listed.isError, listed.content[0].text).toBe(false);
+  const listing = listed.structuredContent;
+  expect(listing.files.map((f) => f.path)).toEqual(['fonts/a.woff2', 'media/video.mp4']);
+  expect(listing.files[0]).toEqual({ path: 'fonts/a.woff2', size: font.length, sha256: crypto.createHash('sha256').update(font).digest('hex') });
+  expect(listed.content[0].text).toContain(`${listing.files[1].sha256}  ${video.length}  media/video.mp4`);
+  expect((await (await request.get(url)).json()).fingerprint).toBe(listing.fingerprint);
+
+  // A file added after the check: nothing is published, the answer shows what is there now.
+  expect((await request.put(`${url}/extra.js`, { data: Buffer.from('alert(1)') })).status()).toBe(200);
+  const changed = await call('publish_site', { name: unique('chg'), upload_id: id, upload_fingerprint: listing.fingerprint });
+  expect(changed.isError).toBe(true);
+  expect(changed.content[0].text).toContain('changed since list_upload_files');
+  expect(changed.content[0].text).toContain('extra.js');
+  expect((await request.delete(`${url}/extra.js`)).status()).toBe(200);
+
   // Someone else can't publish it.
   const other = await mcpClient();
   const stolen = await other.call('publish_site', { name: unique('steal'), upload_id: id });
   expect(stolen.isError).toBe(true);
 
   const name = unique('upl');
-  const published = await call('publish_site', { name, upload_id: id, files: [{ path: 'index.html', content: '<h1>Video</h1>' }] });
+  const published = await call('publish_site', { name, upload_id: id, upload_fingerprint: listing.fingerprint, files: [{ path: 'index.html', content: '<h1>Video</h1>' }] });
   expect(published.isError, published.content[0].text).toBe(false);
   const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
   expect(sha(await (await request.get(`/${name}/media/video.mp4`)).body())).toBe(sha(video));

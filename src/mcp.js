@@ -56,6 +56,10 @@ const uploadIdSchema = {
   type: 'string',
   description: 'The id from start_upload: the files sent to that upload are published (together with "files", if given).',
 };
+const fingerprintSchema = {
+  type: 'string',
+  description: 'The fingerprint from list_upload_files: publish only if the upload still holds exactly the files listed then.',
+};
 
 const TOOLS = [
   {
@@ -111,6 +115,7 @@ const TOOLS = [
         name: { type: 'string', description: 'Site name: lowercase letters, digits and hyphens. It becomes part of the address.' },
         files: { type: 'array', items: fileSchema },
         upload_id: uploadIdSchema,
+        upload_fingerprint: fingerprintSchema,
         replace: { type: 'boolean', default: false, description: 'Update the site if it already exists in the account.' },
         keep_other_files: { type: 'boolean', default: false, description: 'When updating, keep files that are not in "files" or the upload.' },
       },
@@ -122,17 +127,26 @@ const TOOLS = [
     name: 'create_preview',
     title: 'Create a preview',
     description: `Publishes the files (or those of an upload, see start_upload) to a temporary preview address that expires after ${config.PREVIEW_MINUTES} minutes. Nothing is changed on the account's sites.`,
-    inputSchema: { type: 'object', properties: { files: { type: 'array', items: fileSchema }, upload_id: uploadIdSchema } },
+    inputSchema: { type: 'object', properties: { files: { type: 'array', items: fileSchema }, upload_id: uploadIdSchema, upload_fingerprint: fingerprintSchema } },
   },
   {
     name: 'start_upload',
     title: 'Start an upload of big or binary files',
     description:
       'For big or binary files (images, video, fonts, archives) or a whole build folder: returns an upload URL to which you send the files directly from a shell with curl, ' +
-      'so their content does not have to pass through this conversation as base64. Then call publish_site or create_preview with the returned upload_id. ' +
-      'A single .zip sent to the upload is extracted. Use it only when you can run commands (curl); otherwise send the files in publish_site.',
+      'so their content does not have to pass through this conversation as base64. Check them with list_upload_files, then call publish_site or create_preview with upload_id and upload_fingerprint. ' +
+      `The upload expires ${config.UPLOAD_IDLE_SECONDS} seconds after its last request. A single .zip sent to the upload is extracted. Use it only when you can run commands (curl); otherwise send the files in publish_site.`,
     inputSchema: { type: 'object', properties: {} },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+  },
+  {
+    name: 'list_upload_files',
+    title: 'List the files in an upload',
+    description:
+      'Lists the files sent to an upload (see start_upload) with their size and SHA-256, so you can check that it holds exactly the files you expect before publishing. ' +
+      'Returns a fingerprint to pass as upload_fingerprint to publish_site or create_preview. Also counts as activity, so the upload does not expire.',
+    inputSchema: { type: 'object', properties: { upload_id: { type: 'string', description: 'The id from start_upload.' } }, required: ['upload_id'] },
+    annotations: { readOnlyHint: true },
   },
   {
     name: 'rename_site',
@@ -184,9 +198,21 @@ function assertCanEdit(user) {
 async function filesOf(user, args, { name = '', keep = [] } = {}) {
   const given = Array.isArray(args.files) ? args.files : [];
   if (!given.length && !args.upload_id) throw new ToolError('Give the files in "files", or call start_upload, send them with curl and pass "upload_id".');
-  const upload = args.upload_id ? sites.takeUpload(args.upload_id, user.id) : null;
+  let upload = null;
+  if (args.upload_id) {
+    try {
+      upload = await sites.takeUpload(args.upload_id, user.id, { fingerprint: args.upload_fingerprint || '' });
+    } catch (err) {
+      if (err instanceof sites.UserError && err.key === 'uploadChanged') {
+        throw new ToolError(`The files in the upload changed since list_upload_files. Nothing was published. Now it holds:\n${fileLines(err.extra.upload)}\nCheck them and publish again with upload_fingerprint "${err.extra.upload.fingerprint}".`);
+      }
+      throw err;
+    }
+  }
   return sites.uploadFromFiles(given, { name, keep, upload });
 }
+
+const fileLines = (listing) => listing.files.map((f) => `  ${f.sha256}  ${f.size}  ${f.path}`).join('\n') || '  (no files)';
 
 async function publish(user, args, ip) {
   assertCanEdit(user);
@@ -227,20 +253,27 @@ async function preview(user, args, ip) {
 // An upload the agent fills with curl (no sign-in needed: the id is secret).
 async function startUpload(user, ip) {
   assertCanEdit(user);
-  const { id, maxBytes } = await sites.startUpload({ user, ip, open: true });
+  const { id, maxBytes, idleSeconds } = await sites.startUpload({ user, ip, open: true });
   const url = `${config.PUBLIC_URL}/api/uploads/${id}/files`;
   const mb = (n) => `${Math.floor(n / 1024 / 1024)} MB`;
-  const result = { upload_id: id, url, maxBytes, maxRequestBytes: config.MAX_UPLOAD_MB * 1024 * 1024, expiresAfterIdleMinutes: 60 };
+  const result = { upload_id: id, url, maxBytes, maxRequestBytes: config.MAX_UPLOAD_MB * 1024 * 1024, expiresAfterIdleSeconds: idleSeconds };
   const text = [
-    `Upload started: upload_id "${id}". Send each file as the body of a PUT request to ${url}/<path inside the site>, for example:`,
+    `Upload started: upload_id "${id}". It expires ${idleSeconds} seconds after its last request, so send the files right away, in one command if you can.`,
+    `1. Send each file as the body of a PUT request to ${url}/<path inside the site>; the answer gives its size and sha256:`,
     `  curl -fsS -T ./video.mp4 ${url}/media/video.mp4`,
-    'A whole build folder: zip it and send the one .zip (it is extracted when published):',
-    `  (cd dist && zip -qr ../site.zip .) && curl -fsS -T site.zip ${url}/site.zip`,
-    `Or file by file: (cd dist && find . -type f -exec curl -fsS -T {} ${url}/{} \\;)`,
-    `Then call publish_site with name and upload_id "${id}" (or create_preview with upload_id). Paths with spaces or special characters must be URL-encoded.`,
-    `Limits: ${mb(maxBytes)} in total, ${mb(result.maxRequestBytes)} per request (a bigger file goes in pieces: the first one as usual, the next ones with ?append=1&offset=<bytes sent before>). The upload expires 60 minutes after the last file. The URL works without sign-in, so do not share it.`,
+    `  A whole build folder file by file: (cd dist && find . -type f -exec curl -fsS -T {} ${url}/{} \\;)`,
+    `  Or zipped as one file (extracted when published): (cd dist && zip -qr ../site.zip .) && curl -fsS -T site.zip ${url}/site.zip`,
+    `2. Check what the upload holds with list_upload_files (or curl -fsS ${url}): path, size and sha256 of each file, and a fingerprint. Compare with your local files (sha256sum). A file sent by mistake: curl -fsS -X DELETE ${url}/<path>.`,
+    `3. Publish with publish_site (name, upload_id "${id}", upload_fingerprint from step 2) or create_preview. With the fingerprint nothing is published if the files changed after you checked them.`,
+    `Limits: ${mb(maxBytes)} in total, ${mb(result.maxRequestBytes)} per request (a bigger file goes in pieces: the first one as usual, the next ones with ?append=1&offset=<bytes sent before>). Paths with spaces or special characters must be URL-encoded. The URL works without sign-in, so do not share it.`,
   ].join('\n');
   return [text, result];
+}
+
+async function listUploadFiles(user, args) {
+  const listing = await sites.listUpload(args.upload_id, { userId: user.id });
+  const text = `The upload holds ${listing.totalFiles} files, ${listing.totalBytes} bytes (sha256, size, path):\n${fileLines(listing)}\nFingerprint: ${listing.fingerprint}. Pass it as upload_fingerprint to publish_site or create_preview.`;
+  return [text, listing];
 }
 
 async function readFile(user, args) {
@@ -284,6 +317,8 @@ async function callTool(name, args, user, ip, req) {
     }
     case 'start_upload':
       return startUpload(user, ip);
+    case 'list_upload_files':
+      return listUploadFiles(user, args);
     case 'publish_site': {
       const result = await publish(user, args, ip);
       const verb = result.replaced ? 'Updated' : 'Published';

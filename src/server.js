@@ -1108,6 +1108,13 @@ app.put('/api/uploads/:id/files/*path', securityHeaders, async (req, res) => {
     throw err;
   }
 });
+// The files in it, with sizes and SHA-256, and one that was sent by mistake removed.
+app.get('/api/uploads/:id/files', securityHeaders, async (req, res) => {
+  res.json(await sites.listUpload(req.params.id, { open: true }));
+});
+app.delete('/api/uploads/:id/files/*path', securityHeaders, async (req, res) => {
+  res.json(await sites.removeRawFile(req.params.id, [].concat(req.params.path).join('/')));
+});
 app.use('/api', api);
 mcp.mount(app, express);
 

@@ -100,6 +100,8 @@ module.exports = {
   UMAMI_WEBSITE_ID: (process.env.UMAMI_WEBSITE_ID || '').trim(),
 
   PREVIEW_MINUTES: int(process.env.PREVIEW_MINUTES, 5),
+  // An upload an agent fills with curl (MCP start_upload) expires this long after its last request.
+  UPLOAD_IDLE_SECONDS: int(process.env.UPLOAD_IDLE_SECONDS, 60),
   // Uploads waiting for e-mail confirmation are dropped after this.
   PENDING_HOURS: int(process.env.PENDING_HOURS, 24),
   LINK_MINUTES: int(process.env.LINK_MINUTES, 30),

@@ -432,11 +432,15 @@ async function parseUpload(req) {
 // sends files with curl, or by a visitor without an account) from anyone who
 // has the id. Only the owner can publish an upload that has one.
 const uploads = new Map();
-const UPLOAD_IDLE_MS = 60 * 60 * 1000;
+// An upload an agent fills with curl expires UPLOAD_IDLE_SECONDS (a minute)
+// after its last request; one from the web page (parts sent one after
+// another) after ten minutes.
+const PAGE_IDLE_MS = 10 * 60 * 1000;
 const OPEN_UPLOADS_PER_KEY = 3;
 const partBytes = () => Math.min(8 * MB, Math.floor(config.MAX_UPLOAD_MB * MB * 0.8));
 
 async function startUpload({ user = null, ip = '', open = false } = {}) {
+  await cleanupUploads();
   // A few unfinished uploads per account or address; the oldest goes first.
   const key = user ? `u${user.id}` : `ip${ip}`;
   const mine = [...uploads.entries()].filter(([, u]) => u.key === key).sort((a, b) => a[1].touched - b[1].touched);
@@ -448,8 +452,9 @@ async function startUpload({ user = null, ip = '', open = false } = {}) {
   await fsp.mkdir(raw, { recursive: true });
   // The admin: no upload limit, only the free space of the whole service.
   const max = user?.is_admin ? Math.max(0, config.TOTAL_MAX_GB * 1024 * MB - storageUsed()) : config.SITE_MAX_MB * MB;
-  uploads.set(id, { userId: user?.id ?? null, key, open: open || !user, work, raw, uploaded: [], budget: new Budget(max), touched: Date.now(), busy: false });
-  return { id, partBytes: partBytes(), maxBytes: max };
+  const idleMs = open ? config.UPLOAD_IDLE_SECONDS * 1000 : PAGE_IDLE_MS;
+  uploads.set(id, { userId: user?.id ?? null, key, open: open || !user, idleMs, work, raw, uploaded: [], budget: new Budget(max), touched: Date.now(), busy: false });
+  return { id, partBytes: partBytes(), maxBytes: max, idleSeconds: idleMs / 1000 };
 }
 
 async function dropUpload(id) {
@@ -459,10 +464,31 @@ async function dropUpload(id) {
   await fsp.rm(upload.work, { recursive: true, force: true }).catch(() => {});
 }
 
+const expired = (upload) => !upload.busy && Date.now() - upload.touched > upload.idleMs;
+
+// The upload `id`, unless it has expired; every request to it counts as activity.
+function liveUpload(id) {
+  const upload = uploads.get(String(id));
+  if (!upload) return null;
+  if (expired(upload)) {
+    dropUpload(String(id));
+    return null;
+  }
+  upload.touched = Date.now();
+  return upload;
+}
+
 // The upload `id` if `user` may send parts to it.
 function partsTarget(id, user) {
-  const upload = uploads.get(String(id));
+  const upload = liveUpload(id);
   if (!upload || (!upload.open && upload.userId !== (user?.id ?? null))) throw new UserError('uploadNotFound', 404);
+  return upload;
+}
+
+// An upload an agent works on with curl: the secret id is the permission.
+function openTarget(id) {
+  const upload = liveUpload(id);
+  if (!upload || !upload.open) throw new UserError('uploadNotFound', 404);
   return upload;
 }
 
@@ -486,28 +512,95 @@ async function addUploadPart(req, id, user, { append = false, offset = null } = 
   return addPart(upload, () => receiveFiles(req, upload.raw, upload.budget, upload.uploaded, { append, offset: partOffset(offset) }));
 }
 
-// One file as the raw request body (PUT /api/uploads/<id>/files/<path>), for
-// agents with curl. Only open uploads: the request carries no sign-in.
-async function addRawFile(req, id, relPath, { append = false, offset = null } = {}) {
-  const upload = uploads.get(String(id));
-  if (!upload || !upload.open) throw new UserError('uploadNotFound', 404);
+function uploadPath(relPath) {
   if (!String(relPath || '').replace(/[\\/.\s]/g, '')) throw new UserError('emptyPath', 400);
   const segments = cleanPath(relPath);
   if (!segments) throw new UserError('invalidPath', 400, {}, { path: shortPath(relPath) });
+  return segments;
+}
+
+async function fileHash(file) {
+  const hash = crypto.createHash('sha256');
+  await pipeline(fs.createReadStream(file), hash);
+  return hash.digest('hex');
+}
+
+// One file as the raw request body (PUT /api/uploads/<id>/files/<path>), for
+// agents with curl. Answers with the file's size and SHA-256 as received.
+async function addRawFile(req, id, relPath, { append = false, offset = null } = {}) {
+  const upload = openTarget(id);
+  const segments = uploadPath(relPath);
   const length = Number(req.headers['content-length']);
   if (length > config.MAX_UPLOAD_MB * MB) throw new UserError('tooLarge', 413, {}, { limit: config.MAX_UPLOAD_MB });
+  let file;
   const result = await addPart(upload, async () => {
     await writeFile(upload.raw, segments, req, upload.budget, { append, offset: partOffset(offset) });
     if (!append && !upload.uploaded.some((s) => s.join('/') === segments.join('/'))) upload.uploaded.push(segments);
+    const target = path.join(upload.raw, ...segments);
+    file = { path: segments.join('/'), size: (await fsp.stat(target)).size, sha256: await fileHash(target) };
   });
-  return { path: segments.join('/'), ...result, maxBytes: upload.budget.maxBytes };
+  return { ...file, totalFiles: result.files, totalBytes: result.bytes, maxBytes: upload.budget.maxBytes };
+}
+
+// Removes a file sent by mistake (DELETE /api/uploads/<id>/files/<path>).
+async function removeRawFile(id, relPath) {
+  const upload = openTarget(id);
+  const key = uploadPath(relPath).join('/');
+  const result = await addPart(upload, async () => {
+    const index = upload.uploaded.findIndex((s) => s.join('/') === key);
+    if (index < 0) throw new UserError('uploadFileNotFound', 404, {}, { path: shortPath(key) });
+    const target = path.join(upload.raw, ...upload.uploaded[index]);
+    const { size } = await fsp.stat(target);
+    await fsp.rm(target, { force: true });
+    upload.budget.release(size, 1);
+    upload.uploaded.splice(index, 1);
+  });
+  return { removed: key, totalFiles: result.files, totalBytes: result.bytes };
+}
+
+// What an upload holds: path, size and SHA-256 of each file, and a
+// fingerprint of all of them. Publishing with that fingerprint makes sure
+// nothing changed in between (the URL works for anyone who has it).
+async function describeUpload(upload) {
+  const files = [];
+  for (const segments of upload.uploaded) {
+    const target = path.join(upload.raw, ...segments);
+    files.push({ path: segments.join('/'), size: (await fsp.stat(target)).size, sha256: await fileHash(target) });
+  }
+  files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  const fingerprint = crypto.createHash('sha256').update(files.map((f) => `${f.path}\t${f.size}\t${f.sha256}\n`).join('')).digest('hex');
+  return { files, totalFiles: files.length, totalBytes: files.reduce((sum, f) => sum + f.size, 0), fingerprint, expiresAfterIdleSeconds: upload.idleMs / 1000 };
+}
+
+async function listUpload(id, { userId = null, open = false } = {}) {
+  const upload = open ? openTarget(id) : liveUpload(id);
+  if (!upload || (!open && upload.userId !== null && upload.userId !== userId)) throw new UserError('uploadNotFound', 404);
+  if (upload.busy) throw new UserError('uploadBusy', 409);
+  upload.busy = true;
+  try {
+    return await describeUpload(upload);
+  } finally {
+    upload.busy = false;
+    upload.touched = Date.now();
+  }
 }
 
 // Takes an upload out of the list to publish it; `userId` is the publisher.
-function takeUpload(id, userId) {
-  const upload = uploads.get(String(id));
+// With `fingerprint` (from listUpload), only if the files are still the same.
+async function takeUpload(id, userId, { fingerprint = '' } = {}) {
+  const upload = liveUpload(id);
   if (!upload || (upload.userId !== null && upload.userId !== userId)) throw new UserError('uploadNotFound', 404);
   if (upload.busy) throw new UserError('uploadBusy', 409);
+  if (fingerprint) {
+    upload.busy = true;
+    let now;
+    try {
+      now = await describeUpload(upload);
+    } finally {
+      upload.busy = false;
+    }
+    if (now.fingerprint !== String(fingerprint)) throw new UserError('uploadChanged', 409, { upload: now });
+  }
   uploads.delete(String(id));
   const cleanup = () => fsp.rm(upload.work, { recursive: true, force: true }).catch(() => {});
   return { work: upload.work, raw: upload.raw, uploaded: upload.uploaded, budget: upload.budget, cleanup };
@@ -515,16 +608,14 @@ function takeUpload(id, userId) {
 
 // Swaps the (empty) files of a publish request for those of an upload.
 async function useUpload(parsed, id, userId) {
-  const upload = takeUpload(id, userId);
+  const upload = await takeUpload(id, userId);
   await parsed.cleanup();
   return { ...parsed, ...upload };
 }
 
-// Unfinished uploads are dropped after an hour without a new part.
+// Expired uploads are dropped (also checked on every request to one).
 async function cleanupUploads() {
-  for (const [id, upload] of uploads) {
-    if (!upload.busy && Date.now() - upload.touched > UPLOAD_IDLE_MS) await dropUpload(id);
-  }
+  for (const [id, upload] of uploads) if (expired(upload)) await dropUpload(id);
 }
 
 // The same kind of upload as parseUpload gives, from files sent as data
@@ -1352,6 +1443,8 @@ module.exports = {
   startUpload,
   addUploadPart,
   addRawFile,
+  removeRawFile,
+  listUpload,
   takeUpload,
   useUpload,
   cleanupUploads,

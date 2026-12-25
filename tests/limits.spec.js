@@ -155,3 +155,21 @@ test('the admin account has no site limit; a big upload goes in parts', async ({
   const orphan = await page.request.post(`/api/uploads/${id}?append=1`, { headers: HEADERS, multipart: { p: 'x.bin', f: { name: 'x.bin', mimeType: 'application/octet-stream', buffer: Buffer.from('x') } } });
   expect(orphan.status()).toBe(400);
 });
+
+test('an upload an agent fills with curl expires UPLOAD_IDLE_SECONDS after its last request', async ({ request, playwright }) => {
+  const auth = await tokenFor(playwright);
+  const call = async (name, args = {}) =>
+    (await (await request.post('/mcp', { headers: auth, data: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } } })).json()).result;
+  const { upload_id: id, url, expiresAfterIdleSeconds } = (await call('start_upload')).structuredContent;
+  expect(expiresAfterIdleSeconds).toBe(2);
+  // Requests keep it alive.
+  for (let i = 0; i < 3; i++) {
+    await new Promise((r) => setTimeout(r, 1200));
+    expect((await request.put(`${url}/f${i}.txt`, { data: Buffer.from('x') })).status()).toBe(200);
+  }
+  await new Promise((r) => setTimeout(r, 2500));
+  expect((await request.get(url)).status()).toBe(404);
+  const late = await call('publish_site', { name: unique('late'), upload_id: id });
+  expect(late.isError).toBe(true);
+  expect(late.content[0].text).toContain('vypršelo');
+});

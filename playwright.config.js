@@ -55,7 +55,7 @@ module.exports = defineConfig({
       url: 'http://localhost:4320/api/config',
       // Claude reviews sites here, against a local stand-in for the API (tests/start-server.js).
       env: {
-        ...common, PORT: '4320', PUBLIC_URL: 'http://localhost:4320', SITE_MAX_MB: '1', ACCOUNT_MAX_MB: '2', MAX_UPLOAD_MB: '2',
+        ...common, PORT: '4320', PUBLIC_URL: 'http://localhost:4320', SITE_MAX_MB: '1', ACCOUNT_MAX_MB: '2', MAX_UPLOAD_MB: '2', UPLOAD_IDLE_SECONDS: '2',
         ANTHROPIC_API_KEY: 'test-key', ANTHROPIC_BASE_URL: 'http://localhost:4323', TEST_ANTHROPIC_PORT: '4323',
         ADMIN_NOTIFY: 'review', AUTO_HIDE_FROM: '2020-01-01',
       },

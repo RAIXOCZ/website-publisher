@@ -110,7 +110,7 @@ freepages.dev publishes static websites. Drop a folder (or a .zip) with HTML, CS
 
 ## Publish from an AI assistant (MCP)
 
-freepages.dev has a built-in MCP server at ${config.PUBLIC_URL}/mcp (Streamable HTTP, OAuth sign-in by e-mail link, or an API key as \`Authorization: Bearer …\`). Tools: publish_site, create_preview, start_upload (an upload URL for big or binary files sent with curl), list_sites, list_files, read_file, rename_site, delete_site, get_visits, get_account.
+freepages.dev has a built-in MCP server at ${config.PUBLIC_URL}/mcp (Streamable HTTP, OAuth sign-in by e-mail link, or an API key as \`Authorization: Bearer …\`). Tools: publish_site, create_preview, start_upload (an upload URL for big or binary files sent with curl), list_upload_files (their sizes and SHA-256 before publishing), list_sites, list_files, read_file, rename_site, delete_site, get_visits, get_account.
 
 \`\`\`
 claude mcp add --transport http freepages.dev ${config.PUBLIC_URL}/mcp
@@ -130,7 +130,7 @@ freepages.dev zveřejňuje statické weby. Přetáhněte složku (nebo .zip) s H
 
 ## Zveřejnění z AI asistenta (MCP)
 
-freepages.dev má vestavěný MCP server na ${config.PUBLIC_URL}/mcp (Streamable HTTP, přihlášení přes OAuth odkazem v e-mailu, nebo API klíč jako \`Authorization: Bearer …\`). Nástroje: publish_site, create_preview, start_upload (adresa pro nahrání velkých nebo binárních souborů přes curl), list_sites, list_files, read_file, rename_site, delete_site, get_visits, get_account.
+freepages.dev má vestavěný MCP server na ${config.PUBLIC_URL}/mcp (Streamable HTTP, přihlášení přes OAuth odkazem v e-mailu, nebo API klíč jako \`Authorization: Bearer …\`). Nástroje: publish_site, create_preview, start_upload (adresa pro nahrání velkých nebo binárních souborů přes curl), list_upload_files (jejich velikosti a SHA-256 před zveřejněním), list_sites, list_files, read_file, rename_site, delete_site, get_visits, get_account.
 
 \`\`\`
 claude mcp add --transport http freepages.dev ${config.PUBLIC_URL}/mcp
@@ -162,7 +162,7 @@ ${require('./mcp').BUILD_NOTE} The service and its pages are in Czech and Englis
 
 ## For agents
 
-- [MCP server](${u}/mcp): Streamable HTTP endpoint. Tools: get_account, list_sites, list_files, read_file, publish_site, create_preview, start_upload (an upload URL for big or binary files sent with curl, then publish_site with upload_id), rename_site, delete_site, get_visits. Sign-in: OAuth 2.1 with PKCE and dynamic client registration (${u}/.well-known/oauth-authorization-server); the user enters an e-mail and confirms by a link, which also creates an account when needed. Alternatively "Authorization: Bearer <API key>" with a key from ${u}/ucet#api-klice.
+- [MCP server](${u}/mcp): Streamable HTTP endpoint. Tools: get_account, list_sites, list_files, read_file, publish_site, create_preview, start_upload (an upload URL for big or binary files sent with curl; it expires 60 seconds after the last request), list_upload_files (sizes, SHA-256 and a fingerprint; then publish_site with upload_id and upload_fingerprint), rename_site, delete_site, get_visits. Sign-in: OAuth 2.1 with PKCE and dynamic client registration (${u}/.well-known/oauth-authorization-server); the user enters an e-mail and confirms by a link, which also creates an account when needed. Alternatively "Authorization: Bearer <API key>" with a key from ${u}/ucet#api-klice.
 - [MCP server card](${u}/.well-known/mcp/server-card.json): how to connect, in JSON.
 - [HTTP API (OpenAPI)](${u}/openapi.json): publish with a multipart POST to ${u}/api/sites, same API key; GET ${u}/api/whoami tells which account the key belongs to.
 - [Guide: API keys, curl and MCP](${u}/docs.md?lang=en): examples for the command line and for MCP clients.
