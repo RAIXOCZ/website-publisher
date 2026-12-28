@@ -530,9 +530,13 @@ const auditDialogList = infiniteList({
     $('code', tr).textContent = event.ip || '';
     const detail = event.detail || {};
     cell(tr, 4).textContent = Object.entries(detail)
-      .filter(([, v]) => v != null && v !== '')
+      .filter(([k, v]) => v != null && v !== '' && k !== 'evidence')
       .map(([k, v]) => (k === 'via' ? `${t('admin.viaLabel')}: ${t(`admin.via.${v}`)}` : `${k}: ${k === 'bytes' ? formatBytes(v) : v}`))
       .join(', ');
+    // A copy of the site taken at a measure: download it.
+    if (detail.evidence) {
+      cell(tr, 4).insertAdjacentHTML('afterbegin', `<a class="evidence-link" download href="/api/admin/evidence/${Number(detail.evidence)}">${t('admin.evidenceDownload')}</a> `);
+    }
     return tr;
   },
   onPage: (page, items) => {

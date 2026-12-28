@@ -58,6 +58,7 @@ Sites that existed before accounts were introduced are moved to the `ADMIN_EMAIL
 | `RETENTION_DAYS` | `90` | How long deleted sites and accounts are kept before they are purged. |
 | `AUDIT_DAYS` | `365` | Activity history entries are deleted after this. |
 | `PREVIEW_MINUTES` | `5` | Lifetime of previews. |
+| `EVIDENCE_DAYS` | `183` | When the admin (or the automatic check) hides or deletes a site, takes it down, or blocks or deletes its account, a copy of the site as it was is saved first (a `.zip` with the files and `measure.json`, its SHA-256 recorded) in `DATA_DIR/evidence`, and kept this long, even if the site or account is erased sooner. The admin downloads it from the site's history. |
 | `UPLOAD_IDLE_SECONDS` | `60` | An upload an agent started over MCP (`start_upload`) expires this long after its last request. |
 | `PUBLIC_URL` | `http://localhost:3000` | Address of the publisher as the browser sees it, e.g. `https://freepages.dev`. Secure cookies are enabled when it starts with `https`. |
 | `SITE_DOMAIN` | empty | Empty: sites live at `PUBLIC_URL/<name>/`. Set to `freepages.dev`: sites live at `https://<name>.freepages.dev/` and the path URLs redirect there. |

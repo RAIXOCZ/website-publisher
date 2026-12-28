@@ -454,3 +454,58 @@ test('every tab has its own address: reloading and going back stay on it', async
   // Nobody else gets these addresses.
   expect((await (await browser.newContext()).request.get('http://localhost:4317/admin/emails')).status()).toBe(404);
 });
+
+test('a measure keeps a copy of the site as it was, with its SHA-256, for the admin to download', async ({ page, playwright }) => {
+  const crypto = require('crypto');
+  const yauzl = require('yauzl');
+  const { site: name, email } = await ownedSite(playwright);
+  await login(page);
+  const { items } = await (await page.request.get(`/api/admin/sites?q=${name}`)).json();
+  const site = items.find((s) => s.name === name);
+
+  const hide = await page.request.post(`/api/admin/sites/${site.id}/hide`, { headers: HEADERS, data: { reason: 'Skrytý text pro vyhledávače.', reasonEn: 'Hidden text for search engines.' } });
+  expect(hide.status()).toBe(200);
+  // Deleted afterwards: a second copy; the site's files are in the trash by then.
+  await page.request.post(`/api/admin/sites/${site.id}/delete`, { headers: HEADERS, data: { reason: 'Spam.' } });
+  const { evidence } = await (await page.request.get(`/api/admin/sites/${site.id}/evidence`)).json();
+  expect(evidence.map((e) => e.measure)).toEqual(['siteDeleted', 'siteHidden']);
+  expect(evidence[1]).toMatchObject({ site: name, files: 1 });
+
+  const res = await page.request.get(`/api/admin/evidence/${evidence[1].id}`);
+  expect(res.status()).toBe(200);
+  const body = await res.body();
+  expect(crypto.createHash('sha256').update(body).digest('hex')).toBe(evidence[1].sha256);
+  expect(res.headers()['x-content-sha256']).toBe(evidence[1].sha256);
+  const entries = await new Promise((resolve, reject) =>
+    yauzl.fromBuffer(body, { lazyEntries: true }, (err, zip) => {
+      if (err) return reject(err);
+      const out = {};
+      zip.on('entry', (entry) =>
+        zip.openReadStream(entry, (e, stream) => {
+          if (e) return reject(e);
+          const chunks = [];
+          stream.on('data', (c) => chunks.push(c)).on('end', () => ((out[entry.fileName] = Buffer.concat(chunks).toString()), zip.readEntry()));
+        }),
+      );
+      zip.on('end', () => resolve(out));
+      zip.readEntry();
+    }),
+  );
+  expect(entries['site/index.html']).toContain('Owned');
+  const meta = JSON.parse(entries['measure.json']);
+  expect(meta).toMatchObject({ measure: 'siteHidden', by: 'admin', site: { name }, owner: { email }, reason: { cs: 'Skrytý text pro vyhledávače.' } });
+
+  // In the site's history, with a download link.
+  await page.reload();
+  await page.locator('#site-view [data-view=deleted]').click();
+  await page.locator('.filter[data-for=sites]').fill(name);
+  const row = siteRow(page, name);
+  await rowAction(row, 'audit');
+  await expect(page.locator('#audit-rows .evidence-link')).toHaveCount(2);
+
+  // Nobody else can download it.
+  const other = await playwright.request.newContext({ baseURL: 'http://localhost:4317' });
+  await createAccount(other);
+  expect((await other.get(`/api/admin/evidence/${evidence[1].id}`)).status()).toBe(404);
+  await other.dispose();
+});
