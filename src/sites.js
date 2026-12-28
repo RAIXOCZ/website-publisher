@@ -732,6 +732,9 @@ const MB = 1024 * 1024;
 // Bytes used by everything stored: published sites and deleted ones that
 // are kept until purged.
 // What TOTAL_MAX_GB counts: everything but the admin account's sites, which have no limit.
+// What the admin account's sites take (outside TOTAL_MAX_GB).
+const adminStorage = () =>
+  one('SELECT COALESCE(SUM(bytes), 0) AS n FROM sites WHERE user_id IN (SELECT id FROM users WHERE is_admin = 1)')?.n || 0;
 const storageUsed = () =>
   one('SELECT COALESCE(SUM(bytes), 0) AS n FROM sites WHERE user_id IS NULL OR user_id NOT IN (SELECT id FROM users WHERE is_admin = 1)')?.n || 0;
 const accountUsed = (userId) => one('SELECT COALESCE(SUM(bytes), 0) AS n FROM sites WHERE user_id = ? AND deleted_at IS NULL', userId)?.n || 0;
@@ -1492,6 +1495,7 @@ module.exports = {
   reviewNow,
   usage,
   storageUsed,
+  adminStorage,
   assertQuota,
   savePending,
   pendingDir,

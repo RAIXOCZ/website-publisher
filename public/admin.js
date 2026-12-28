@@ -69,8 +69,9 @@ const siteList = infiniteList({
   render: siteRow,
   onPage: (page) => {
     data.activeSites = page.active;
-    const { used, limit } = page.storage;
-    $('#storage-text').textContent = `${formatBytes(used)} / ${formatBytes(limit)}`;
+    const { used, limit, admin } = page.storage;
+    // The limit counts the users' sites; the admin's own are outside it.
+    $('#storage-text').textContent = `${formatBytes(used)} / ${formatBytes(limit)}, ${t('admin.storageMine', { size: formatBytes(admin || 0) })}`;
     $('#storage-text').classList.toggle('warn', limit > 0 && used / limit >= 0.8);
     $('#stats').textContent = sitesLabel(page.total);
     claudeOn = page.claude;

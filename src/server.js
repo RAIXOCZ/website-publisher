@@ -709,7 +709,7 @@ admin.get('/sites', (req, res) => {
   res.json({
     ...page,
     active: sites.countSites(),
-    storage: { used: sites.storageUsed(), limit: config.TOTAL_MAX_GB * 1024 ** 3 },
+    storage: { used: sites.storageUsed(), limit: config.TOTAL_MAX_GB * 1024 ** 3, admin: sites.adminStorage() },
     review: sites.countReview(),
     claude: review.enabled(),
   });
