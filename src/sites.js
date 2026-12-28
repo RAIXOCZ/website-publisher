@@ -69,7 +69,6 @@ const takedownFor = (name) => one('SELECT * FROM takedowns WHERE name = ?', name
 
 // Deletes the site and puts a page saying why at its address.
 async function takeDown(site, { reasonCs, reasonEn = '', reportId = null, ip }) {
-  await require('./evidence').save(site, 'siteTakenDown', { ip, reason: { cs: reasonCs, en: reasonEn || null } });
   if (!site.deleted_at) await softDelete(site, { by: 'admin', ip });
   run(
     `INSERT INTO takedowns (name, reason_cs, reason_en, site_id, report_id, created_at) VALUES (?, ?, ?, ?, ?, ?)
@@ -88,7 +87,6 @@ function liftTakedown(name, { ip }) {
 }
 
 const siteDir = (name) => path.join(config.SITES_DIR, name);
-const liveSitesOf = (userId) => all('SELECT * FROM sites WHERE user_id = ? AND deleted_at IS NULL', userId);
 
 function siteUrl(name) {
   if (config.SITE_DOMAIN) return `${config.SCHEME}://${name}.${config.SITE_DOMAIN}/`;
@@ -864,7 +862,6 @@ function applyVerdict(before, after) {
   if (after.spam_ok || after.deleted_at) return;
   const reason = preparedReason(after);
   if (reason && !after.hidden_at && autoHideOn()) {
-    require('./evidence').save(after, 'siteHidden', { by: 'auto', reason }); // in the background
     setHidden(after, true, { auto: true });
     const owner = after.user_id ? accounts.userById(after.user_id) : null;
     if (owner && !owner.deleted_at) {
@@ -1437,7 +1434,7 @@ function backfillVia() {
 }
 
 async function init() {
-  for (const dir of [config.SITES_DIR, config.TRASH_DIR, config.PENDING_DIR, config.PREVIEWS_DIR, config.EVIDENCE_DIR]) await fsp.mkdir(dir, { recursive: true });
+  for (const dir of [config.SITES_DIR, config.TRASH_DIR, config.PENDING_DIR, config.PREVIEWS_DIR]) await fsp.mkdir(dir, { recursive: true });
   await fsp.rm(config.TMP_DIR, { recursive: true, force: true });
   await fsp.mkdir(config.TMP_DIR, { recursive: true });
   accounts.ensureAdmin();
@@ -1511,7 +1508,6 @@ module.exports = {
   takeDown,
   liftTakedown,
   siteRoot,
-  liveSitesOf,
   softDelete,
   purgeSite,
   rename,

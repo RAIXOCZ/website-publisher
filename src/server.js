@@ -7,7 +7,6 @@ const express = require('express');
 const config = require('./config');
 const auth = require('./auth');
 const sites = require('./sites');
-const evidence = require('./evidence');
 const accounts = require('./accounts');
 const mail = require('./mail');
 const db = require('./db');
@@ -772,23 +771,10 @@ admin.post('/sites/:id/delete', async (req, res) => {
   const site = adminSite(req, res);
   if (!site) return;
   if (!site.deleted_at) {
-    await evidence.save(site, 'siteDeleted', { ip: ipOf(req), reason: reasonOf(req) });
     await sites.softDelete(site, { by: 'admin', ip: ipOf(req) });
     await notifyMeasure(req, site.user_id && accounts.userById(site.user_id), 'siteDeleted', { name: site.name, automated: flaggedByChecks(site) });
   }
   res.json({ ok: true });
-});
-// A copy taken at a measure (evidence.js), as a .zip.
-admin.get('/evidence/:id', (req, res) => {
-  const row = evidence.byId(req.params.id);
-  if (!row || !fs.existsSync(evidence.fileOf(row))) return fail(req, res, 404, 'notFound');
-  res.set({ 'Cache-Control': 'no-store', 'X-Content-SHA256': row.sha256 });
-  res.attachment(row.file);
-  fs.createReadStream(evidence.fileOf(row)).pipe(res);
-});
-admin.get('/sites/:id/evidence', (req, res) => {
-  const site = adminSite(req, res);
-  if (site) res.json({ evidence: evidence.forSite(site.id).map(evidence.publicEvidence) });
 });
 admin.post('/sites/:id/preview', async (req, res) => {
   const site = adminSite(req, res);
@@ -844,7 +830,6 @@ admin.post('/sites/:id/hide', async (req, res) => {
   const site = adminSite(req, res);
   if (!site) return;
   if (!site.hidden_at && !site.deleted_at) {
-    await evidence.save(site, 'siteHidden', { ip: ipOf(req), reason: reasonOf(req) });
     sites.setHidden(site, true, { ip: ipOf(req) });
     await notifyMeasure(req, site.user_id && accounts.userById(site.user_id), 'siteHidden', { name: site.name, automated: flaggedByChecks(site) });
   } else if (site.hidden_auto) {
@@ -957,7 +942,6 @@ admin.post('/users/:id/delete', async (req, res) => {
   const user = adminUser(req, res);
   if (!user) return;
   if (user.is_admin) return fail(req, res, 400, 'adminAccount');
-  for (const site of sites.liveSitesOf(user.id)) await evidence.save(site, 'accountDeleted', { ip: ipOf(req), reason: reasonOf(req) });
   await notifyMeasure(req, user, 'accountDeleted');
   await accounts.deleteUser(user.id, { by: 'admin', ip: ipOf(req) });
   res.json({ ok: true });
@@ -966,9 +950,6 @@ admin.post('/users/:id/block', async (req, res) => {
   const user = adminUser(req, res);
   if (!user) return;
   if (user.is_admin) return fail(req, res, 400, 'adminAccount');
-  if (req.body?.blocked && !user.blocked_at) {
-    for (const site of sites.liveSitesOf(user.id)) await evidence.save(site, 'accountBlocked', { ip: ipOf(req), reason: reasonOf(req) });
-  }
   accounts.setBlocked(user.id, Boolean(req.body?.blocked), ipOf(req));
   if (req.body?.blocked) await notifyMeasure(req, user, 'accountBlocked');
   res.json({ ok: true, blocked: Boolean(req.body?.blocked) });
@@ -1179,7 +1160,6 @@ sites.init().then(() => {
       .then(() => stats.cleanup())
       .then(() => oauth.cleanup())
       .then(() => sites.cleanupUploads())
-      .then(() => evidence.cleanup())
       .then(() => reports.cleanup())
       .then(() => mail.cleanup())
       .catch((err) => console.error('cleanup failed:', err));

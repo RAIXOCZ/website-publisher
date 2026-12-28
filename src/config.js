@@ -29,7 +29,6 @@ module.exports = {
   TMP_DIR: path.join(DATA_DIR, 'tmp'),
   TRASH_DIR: path.join(DATA_DIR, 'trash'),
   PENDING_DIR: path.join(DATA_DIR, 'pending'),
-  EVIDENCE_DIR: path.join(DATA_DIR, 'evidence'), // copies of sites taken at a measure (evidence.js)
   PREVIEWS_DIR: path.join(DATA_DIR, 'previews'),
   DB_FILE: path.join(DATA_DIR, 'freepages.db'),
   PUBLIC_URL,
@@ -109,8 +108,6 @@ module.exports = {
   USER_SESSION_DAYS: int(process.env.USER_SESSION_DAYS, 30),
   // Deleted accounts, sites and their audit logs are kept this long.
   RETENTION_DAYS: int(process.env.RETENTION_DAYS, 90),
-  // Copies of sites taken at a measure are kept this long (the owner may complain for half a year).
-  EVIDENCE_DAYS: int(process.env.EVIDENCE_DAYS, 183),
   // Activity history entries are deleted after this, whatever happens.
   AUDIT_DAYS: int(process.env.AUDIT_DAYS, 365),
 };

@@ -183,24 +183,6 @@ CREATE TABLE IF NOT EXISTS takedowns (
   created_at TEXT NOT NULL
 );
 
--- Copies of sites taken when a measure was applied (evidence.js). Not linked
--- to sites or users: they stay when those are erased, until keep_until.
-CREATE TABLE IF NOT EXISTS evidence (
-  id INTEGER PRIMARY KEY,
-  site_id INTEGER,
-  site_name TEXT NOT NULL,
-  user_id INTEGER,
-  measure TEXT NOT NULL,
-  created_at TEXT NOT NULL,
-  keep_until TEXT NOT NULL,
-  file TEXT NOT NULL,
-  files INTEGER,
-  bytes INTEGER,
-  size INTEGER,
-  sha256 TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS evidence_site ON evidence(site_id);
-
 -- E-mails from the admin to every account: a change of the terms or a
 -- general notice. Each recipient is a row, so sending resumes after a
 -- restart and nobody gets the same notice twice.
