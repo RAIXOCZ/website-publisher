@@ -1276,6 +1276,7 @@ async function purgeSite(site) {
   if (!site.deleted_at) await fsp.rm(siteDir(site.name), { recursive: true, force: true });
   if (site.trash_dir) await fsp.rm(site.trash_dir, { recursive: true, force: true });
   run('DELETE FROM audit_log WHERE site_id = ?', site.id);
+  run('DELETE FROM site_data WHERE site_id = ?', site.id);
   run('DELETE FROM sites WHERE id = ?', site.id);
 }
 

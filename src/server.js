@@ -7,6 +7,7 @@ const express = require('express');
 const config = require('./config');
 const auth = require('./auth');
 const sites = require('./sites');
+const sitedata = require('./sitedata');
 const accounts = require('./accounts');
 const mail = require('./mail');
 const db = require('./db');
@@ -1099,6 +1100,14 @@ api.use((req, res) => fail(req, res, 404, 'notFound'));
 // curl -T file https://…/api/uploads/<id>/files/<path>. The secret upload id
 // is the permission, no sign-in or cookies, so it stays outside the API's
 // same-origin check.
+// Stored data of the admin account's sites, read and written by their pages
+// (sitedata.js), and the helper script for them.
+app.use('/api/sites', sitedata.router);
+app.get('/data.js', (req, res) => {
+  res.set({ 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'public, max-age=300', 'Access-Control-Allow-Origin': '*' });
+  res.send(sitedata.script());
+});
+
 app.put('/api/uploads/:id/files/*path', securityHeaders, async (req, res) => {
   try {
     const relPath = [].concat(req.params.path).join('/');

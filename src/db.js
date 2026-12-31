@@ -183,6 +183,15 @@ CREATE TABLE IF NOT EXISTS takedowns (
   created_at TEXT NOT NULL
 );
 
+-- Stored data of the admin account's sites (sitedata.js): key → JSON value.
+CREATE TABLE IF NOT EXISTS site_data (
+  site_id INTEGER NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
+  key TEXT NOT NULL,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (site_id, key)
+);
+
 -- E-mails from the admin to every account: a change of the terms or a
 -- general notice. Each recipient is a row, so sending resumes after a
 -- restart and nobody gets the same notice twice.

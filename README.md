@@ -176,3 +176,12 @@ npm test
 ```
 
 `npm test` starts three throwaway servers (path mode on :4317, subdomain mode on :4318, IP-whitelisted on :4319) with temporary data directories and `MAIL_DEV_OUTBOX=1`, so e-mails are read from `/api/dev/outbox` instead of being sent. It never touches real data.
+
+## Stored data (admin sites only)
+
+Sites of the admin account can keep small data that every visitor reads and writes, such as toggles. Other sites answer 404.
+
+- Toggles: `<input type="checkbox" data-store="light">` and `<script src="https://freepages.dev/data.js" data-bind></script>`; a click saves it for everyone.
+- In JavaScript, after loading `/data.js`: `freepages.data.get(key, fallback)`, `.set(key, value)`, `.setMany({ key: value, other: null })`, `.remove(key)`, `.all()`.
+- HTTP: `GET /api/sites/<name>/data` (everything), `GET|PUT|DELETE /api/sites/<name>/data/<key>` (PUT body `{"value": …}`), `PATCH /api/sites/<name>/data` (`{"key": value}`, `null` deletes).
+- No sign-in: anyone can read and change the data, so nothing secret. Keys of letters, digits and `. _ : / -` (200 characters), values any JSON up to 64 KB, 1000 keys per site, 120 changes a minute per IP address and site. Browsers can write only from the site's own pages. The data is erased with the site.
