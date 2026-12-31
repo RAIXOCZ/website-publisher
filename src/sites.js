@@ -695,7 +695,9 @@ async function assemble(upload, { baseDir = null } = {}) {
       upload.budget.addFile();
       upload.budget.addBytes(st.size);
       await fsp.mkdir(path.dirname(target), { recursive: true });
-      await fsp.copyFile(source, target);
+      // A hard link: published files are never changed in place (a new
+      // version is a new folder), so the kept file costs no copy and no space.
+      await fsp.link(source, target).catch(() => fsp.copyFile(source, target));
     }
   }
   const total = uploaded.length + keep.length;
