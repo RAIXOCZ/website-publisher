@@ -183,5 +183,9 @@ Sites of the admin account can keep small data that every visitor reads and writ
 
 - Toggles: `<input type="checkbox" data-store="light">` and `<script src="https://freepages.dev/data.js" data-bind></script>`; a click saves it for everyone.
 - In JavaScript, after loading `/data.js`: `freepages.data.get(key, fallback)`, `.set(key, value)`, `.setMany({ key: value, other: null })`, `.remove(key)`, `.all()`.
-- HTTP: `GET /api/sites/<name>/data` (everything), `GET|PUT|DELETE /api/sites/<name>/data/<key>` (PUT body `{"value": …}`), `PATCH /api/sites/<name>/data` (`{"key": value}`, `null` deletes).
+- HTTP: `GET /api/sites/<name>/data` (everything), `GET|PUT|DELETE /api/sites/<name>/data/<key>` (PUT body `{"value": …}`), `PATCH /api/sites/<name>/data` (`{"key": value}`, `null` deletes). The same on the site's own address under `<site>/.freepages/data`, which `/data.js` uses.
 - No sign-in: anyone can read and change the data, so nothing secret. Keys of letters, digits and `. _ : / -` (200 characters), values any JSON up to 64 KB, 1000 keys per site, 120 changes a minute per IP address and site. Browsers can write only from the site's own pages. The data is erased with the site.
+
+## Site password (admin sites only)
+
+In the admin's site menu, a site of the admin account can get a password (typed, or a random one). The site then opens only after the password is entered on its own address, and its stored data is read and written only with it (in the browser after unlocking, or with the `X-Site-Password` header). A link `<site>/?fp_password=<password>` opens it right away: the browser gets a cookie for 30 days and the password drops out of the address. The admin copies that link from the menu at any time, so the password is stored as it is (besides its scrypt hash). Publishing new files keeps the password; changing or removing it signs everyone out. Locked sites are sent with `Cache-Control: private, no-store` and `noindex`.

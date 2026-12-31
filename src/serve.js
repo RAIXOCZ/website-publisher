@@ -4,6 +4,8 @@ const fsp = require('fs/promises');
 const path = require('path');
 const config = require('./config');
 const sites = require('./sites');
+const accounts = require('./accounts');
+const sitelock = require('./sitelock');
 const stats = require('./stats');
 const spam = require('./spam');
 const { langOf, t } = require('./i18n');
@@ -56,6 +58,12 @@ b{color:var(--ink)}
 .actions + .help, .help:last-child{margin-bottom:0}
 footer{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--faint)}
 footer a{color:var(--muted);font-weight:600;text-decoration:none}
+.lock{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px}
+.lock input{flex:1 1 200px;min-width:0;padding:11px 14px;border-radius:10px;border:1px solid var(--line);background:var(--page);color:var(--ink);font:inherit}
+.lock input:focus{outline:2px solid var(--accent-fill);outline-offset:1px}
+.lock .btn{cursor:pointer;font:inherit;font-weight:600}
+.lock-error{margin:12px 0 0;color:#b42318}
+@media (prefers-color-scheme:dark){.lock-error{color:#f97066}}
 .mark{display:grid;place-items:center;width:24px;height:24px;border-radius:6px;color:#fff;background:var(--accent-fill)}
 @media (max-width:640px){main{padding:24px}h1{font-size:25px}}
 `;
@@ -90,8 +98,9 @@ const REWRITE_MAX = 2 * 1024 * 1024;
 
 async function send(res, file, sandboxed) {
   const headers = {
-    // Always revalidate so a re-published site shows up immediately.
-    'Cache-Control': 'no-cache',
+    // Always revalidate so a re-published site shows up immediately. A site
+    // with a password is never kept by a shared cache (Cloudflare).
+    'Cache-Control': res.locals.private ? 'private, no-store' : 'no-cache',
     'X-Content-Type-Options': 'nosniff',
   };
   if (sandboxed) {
@@ -214,7 +223,7 @@ async function entryPage(dir, isRoot) {
 }
 
 async function serveSite(req, res, name, subPath, basePath, previewRoot = null) {
-  const sandboxed = basePath !== '' && config.PATH_SANDBOX;
+  let sandboxed = basePath !== '' && config.PATH_SANDBOX;
   const lang = langOf(req);
   const noSuchSite = (text = '') =>
     res.status(404).type('html').send(page(lang, t(lang, 'noSuchSite'), `<h1>${t(lang, 'noSuchSite')}</h1>${text}`, { code: '404' }));
@@ -227,6 +236,16 @@ async function serveSite(req, res, name, subPath, basePath, previewRoot = null) 
   // A site the admin removed: why, in Czech and English, at every path.
   const takedown = !previewRoot && sites.takedownFor(name);
   if (takedown) return takenDown(res, name, takedown);
+  const live = !previewRoot && sites.activeSite(name);
+  // The admin's own sites run without the sandbox (their stored data and
+  // password work on the app's address too).
+  if (sandboxed && live?.user_id && accounts.userById(live.user_id)?.is_admin) sandboxed = false;
+  if (live && sitelock.isLocked(live)) {
+    if (sitelock.fromLink(req, res, live, basePath)) return;
+    if (!sitelock.unlocked(req, live)) return sitelock.lockPage(req, res, live, basePath);
+    res.locals.private = true;
+    res.set({ 'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex, nofollow' });
+  }
   const root = previewRoot || sites.siteDir(name);
   // Previews are temporary, and the admin hid some sites (spam): keep both
   // out of search engines.

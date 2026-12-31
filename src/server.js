@@ -8,6 +8,7 @@ const config = require('./config');
 const auth = require('./auth');
 const sites = require('./sites');
 const sitedata = require('./sitedata');
+const sitelock = require('./sitelock');
 const accounts = require('./accounts');
 const mail = require('./mail');
 const db = require('./db');
@@ -53,6 +54,7 @@ if (config.SITE_DOMAIN) {
     }
     if (!host.endsWith(suffix)) return next();
     const name = host.slice(0, -suffix.length);
+    if (req.path.startsWith('/.freepages/')) return siteService(req, res, next, name, '', req.path);
     if (req.method !== 'GET' && req.method !== 'HEAD') return res.status(405).send(t(langOf(req), 'methodNotAllowed'));
     serveSite(req, res, name, req.path, '', sites.previewRoot(name)).catch(next);
   });
@@ -915,6 +917,14 @@ admin.post('/announcements', (req, res) => {
     announceFail(req, res, err);
   }
 });
+// A password on a site of the admin account (sitelock.js): { password } sets
+// it, { random: true } makes one up, { password: null } removes it.
+admin.post('/sites/:id/lock', (req, res) => {
+  const site = adminSite(req, res);
+  if (!site) return;
+  const password = sitelock.setPassword(site, req.body?.password ?? null, { ip: ipOf(req), random: req.body?.random === true });
+  res.json({ locked: Boolean(password), password, url: sitelock.shareUrl(sites.siteById(site.id)) });
+});
 admin.post('/sites/:id/reset-password', (req, res) => {
   const site = adminSite(req, res);
   if (!site) return;
@@ -1100,6 +1110,30 @@ api.use((req, res) => fail(req, res, 404, 'notFound'));
 // curl -T file https://…/api/uploads/<id>/files/<path>. The secret upload id
 // is the permission, no sign-in or cookies, so it stays outside the API's
 // same-origin check.
+// <site>/.freepages/...: what freepages.dev answers on a site's own address:
+// the password form (sitelock.js) and the site's stored data (sitedata.js).
+const siteServices = express.Router();
+const lockForm = express.urlencoded({ extended: false, limit: '10kb' });
+siteServices.post('/.freepages/unlock', lockForm, (req, res) => {
+  const site = sites.activeSite(req.siteName);
+  if (!site || !sitelock.isLocked(site)) return res.redirect(303, `${req.basePath}/`);
+  sitelock.unlock(req, res, site, req.basePath);
+});
+siteServices.post('/.freepages/lock', (req, res) => {
+  const site = sites.activeSite(req.siteName);
+  if (!site) return res.redirect(303, `${req.basePath}/`);
+  sitelock.lock(req, res, site, req.basePath);
+});
+siteServices.use('/.freepages/data', sitedata.siteRoutes);
+function siteService(req, res, next, name, basePath, rest) {
+  if (!sites.NAME_RE.test(name)) return next();
+  req.siteName = name;
+  req.basePath = basePath;
+  const query = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
+  req.url = rest + query;
+  siteServices(req, res, (err) => (err ? next(err) : res.status(404).json({ error: 'Not found.' })));
+}
+
 // Stored data of the admin account's sites, read and written by their pages
 // (sitedata.js), and the helper script for them.
 app.use('/api/sites', sitedata.router);
@@ -1132,6 +1166,7 @@ app.use((req, res, next) => {
   const match = /^\/([^/]+)(\/.*)?$/.exec(req.path);
   if (!match) return next();
   const [, name, rest = ''] = match;
+  if (!config.SITE_DOMAIN && rest.startsWith('/.freepages/')) return siteService(req, res, next, name, `/${name}`, rest);
   if (req.method !== 'GET' && req.method !== 'HEAD') return res.status(405).send(t(langOf(req), 'methodNotAllowed'));
   if (config.SITE_DOMAIN && sites.NAME_RE.test(name)) {
     const query = req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '';

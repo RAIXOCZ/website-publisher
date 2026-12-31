@@ -1301,7 +1301,10 @@ const adminSite = (row) => ({
   purgeAfter: row.purge_after,
   // How the site was created: web, email, apiKey, mcp, password (or unknown for old sites).
   via: VIA_KEYS[row.published_via] || 'unknown',
-  owner: row.user_id ? { id: row.user_id, email: row.owner_email, firstName: row.owner_first, lastName: row.owner_last, nameFlag: spam.checkName(row.owner_first, row.owner_last) } : null,
+  owner: row.user_id ? { id: row.user_id, email: row.owner_email, firstName: row.owner_first, lastName: row.owner_last, nameFlag: spam.checkName(row.owner_first, row.owner_last), isAdmin: Boolean(row.owner_admin) } : null,
+  // A password on the admin's own site, and the link with it.
+  locked: Boolean(row.lock_hash),
+  lockUrl: row.lock_hash && row.lock_password ? `${siteUrl(row.name)}?fp_password=${encodeURIComponent(row.lock_password)}` : null,
   takenDown: Boolean(row.deleted_at && takedownFor(row.name)?.site_id === row.id),
   spam: row.spam ? JSON.parse(row.spam) : null,
   spamOk: Boolean(row.spam_ok),
@@ -1346,7 +1349,7 @@ function listPage({ ownerId = null, q = '', deleted = 'active', cursor = null, l
   const after = decodeCursor(cursor);
   const size = pageSize(limit);
   const rows = all(
-    `SELECT s.*, u.email AS owner_email, u.first_name AS owner_first, u.last_name AS owner_last
+    `SELECT s.*, u.email AS owner_email, u.first_name AS owner_first, u.last_name AS owner_last, u.is_admin AS owner_admin
      FROM sites s LEFT JOIN users u ON u.id = s.user_id
      WHERE ${filter} ${after ? 'AND (s.updated_at < ? OR (s.updated_at = ? AND s.id < ?))' : ''}
      ORDER BY s.updated_at DESC, s.id DESC LIMIT ?`,
@@ -1486,6 +1489,7 @@ module.exports = {
   exists,
   publicSite,
   checkSitePassword,
+  generatePassword,
   resetPassword,
   parseUpload,
   uploadFromFiles,

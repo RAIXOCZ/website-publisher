@@ -2,7 +2,12 @@
 // Stored data for the admin account's own sites: a simple key-value store a
 // site reads and writes with fetch (or the /data.js helper). Anyone who opens
 // the site may read and write it, without signing in; writes are limited per
-// IP address. Sites of other accounts have none: their addresses answer 404.
+// IP address. A site with a password (sitelock.js) needs it for both. Sites of
+// other accounts have none: their addresses answer 404.
+//
+// The site's pages use <site>/.freepages/data (their own address, so the
+// password cookie goes along); scripts can use /api/sites/<name>/data with
+// the password in X-Site-Password.
 
 const express = require('express');
 const config = require('./config');
@@ -10,6 +15,7 @@ const { one, all, run, now } = require('./db');
 const accounts = require('./accounts');
 const auth = require('./auth');
 const sites = require('./sites');
+const sitelock = require('./sitelock');
 
 const KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$/;
 const MAX_VALUE = 64 * 1024; // bytes of JSON per value
@@ -28,8 +34,6 @@ function adminSite(name) {
 // The site's own address, and the app's, may write from a browser.
 function allowedOrigins(name) {
   const origins = new Set([new URL(config.PUBLIC_URL).origin]);
-  // Without SITE_DOMAIN, sites live under the app's address in a sandbox: their origin is "null".
-  if (!config.SITE_DOMAIN && config.PATH_SANDBOX) origins.add('null');
   try {
     origins.add(new URL(sites.siteUrl(name)).origin);
   } catch {}
@@ -44,7 +48,7 @@ function cors(req, res, next) {
   if (req.method === 'OPTIONS') {
     res.set({
       'Access-Control-Allow-Methods': 'GET, PUT, PATCH, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type',
+      'Access-Control-Allow-Headers': 'Content-Type, X-Site-Password',
       'Access-Control-Max-Age': '600',
     });
     return res.status(204).end();
@@ -54,9 +58,10 @@ function cors(req, res, next) {
 }
 
 function withSite(req, res, next) {
-  const site = adminSite(req.params.name);
+  const site = adminSite(req.siteName || req.params.name);
   if (!site) return error(res, 404, 'No stored data for this site.');
   req.site = site;
+  if (!sitelock.unlocked(req, site)) return res.status(401).json({ error: 'This site has a password. Open the site and enter it, or send it in the X-Site-Password header.', locked: true });
   next();
 }
 
@@ -65,7 +70,7 @@ function withSite(req, res, next) {
 const writes = new Map();
 function writeGuard(req, res, next) {
   const origin = req.headers.origin;
-  if (origin && !allowedOrigins(req.params.name).has(origin)) return error(res, 403, 'Only the site itself can change its data.');
+  if (origin && !allowedOrigins(req.site.name).has(origin)) return error(res, 403, 'Only the site itself can change its data.');
   const key = `${req.site.id}:${accounts.normIp(auth.clientIp(req))}`;
   const cutoff = Date.now() - 60_000;
   const recent = (writes.get(key) || []).filter((t) => t > cutoff);
@@ -99,17 +104,16 @@ function setValue(site, key, value) {
   );
 }
 
-const router = express.Router({ mergeParams: true });
 const json = express.json({ limit: '1mb' });
-router.use('/:name/data', cors, withSite);
+const dataRoutes = express.Router();
 
 // Everything: { data: { key: value }, updatedAt: { key: time } }.
-router.get('/:name/data', (req, res) => {
+dataRoutes.get('/', (req, res) => {
   const rows = getAll(req.site.id);
   res.json({ site: req.site.name, data: Object.fromEntries(rows.map((r) => [r.key, r.value])), updatedAt: Object.fromEntries(rows.map((r) => [r.key, r.updatedAt])) });
 });
 // Several keys at once: { key: value, … }; null deletes the key.
-router.patch('/:name/data', writeGuard, json, (req, res) => {
+dataRoutes.patch('/', writeGuard, json, (req, res) => {
   const body = req.body;
   if (!body || typeof body !== 'object' || Array.isArray(body)) return error(res, 400, 'Send an object: {"key": value, …}.');
   try {
@@ -123,14 +127,14 @@ router.patch('/:name/data', writeGuard, json, (req, res) => {
   const rows = getAll(req.site.id);
   res.json({ site: req.site.name, data: Object.fromEntries(rows.map((r) => [r.key, r.value])) });
 });
-router.get('/:name/data/*key', (req, res) => {
+dataRoutes.get('/*key', (req, res) => {
   const key = [].concat(req.params.key).join('/');
   const row = one('SELECT * FROM site_data WHERE site_id = ? AND key = ?', req.site.id, key);
   if (!row) return error(res, 404, `No value for "${key}".`);
   res.json(parse(row));
 });
 // One key: { "value": … }.
-router.put('/:name/data/*key', writeGuard, json, (req, res) => {
+dataRoutes.put('/*key', writeGuard, json, (req, res) => {
   const key = [].concat(req.params.key).join('/');
   try {
     setValue(req.site, key, req.body?.value);
@@ -139,28 +143,35 @@ router.put('/:name/data/*key', writeGuard, json, (req, res) => {
   }
   res.json(parse(one('SELECT * FROM site_data WHERE site_id = ? AND key = ?', req.site.id, key)));
 });
-router.delete('/:name/data/*key', writeGuard, (req, res) => {
+dataRoutes.delete('/*key', writeGuard, (req, res) => {
   const key = [].concat(req.params.key).join('/');
   const { changes } = run('DELETE FROM site_data WHERE site_id = ? AND key = ?', req.site.id, key);
   res.json({ key, deleted: Number(changes) > 0 });
 });
 
+// /api/sites/<name>/data, from anywhere.
+const router = express.Router();
+router.use('/:name/data', cors, withSite, dataRoutes);
+// <site>/.freepages/data, from the site's own pages (req.siteName set by the caller).
+const siteRoutes = express.Router();
+siteRoutes.use((req, res, next) => (res.set('Cache-Control', 'no-store'), next()), withSite, dataRoutes);
+
 // The helper for a site's pages: <script src="https://freepages.dev/data.js"></script>
 const script = () => `/* freepages.dev stored data: ${config.PUBLIC_URL}/docs */
 (function () {
-  var API = ${JSON.stringify(config.PUBLIC_URL)};
-  function siteName() {
-    var host = location.hostname, suffix = ${JSON.stringify(config.SITE_DOMAIN ? `.${config.SITE_DOMAIN}` : '')};
-    if (suffix && host.slice(-suffix.length) === suffix) return host.slice(0, -suffix.length);
-    return location.pathname.split('/')[1];
-  }
+  // The site's own address: <name>.<domain>, or <app>/<name> without subdomains.
+  var suffix = ${JSON.stringify(config.SITE_DOMAIN ? `.${config.SITE_DOMAIN}` : '')};
+  var host = location.hostname;
+  var onSubdomain = suffix && host.slice(-suffix.length) === suffix;
+  var name = onSubdomain ? host.slice(0, -suffix.length) : location.pathname.split('/')[1];
+  var BASE = location.origin + (onSubdomain ? '' : '/' + name) + '/.freepages/data';
   function call(method, path, body) {
-    var options = { method: method, credentials: 'omit', headers: {} };
+    var options = { method: method, credentials: 'same-origin', headers: {} };
     if (body !== undefined) {
       options.headers['Content-Type'] = 'application/json';
       options.body = JSON.stringify(body);
     }
-    return fetch(API + '/api/sites/' + encodeURIComponent(store.site) + '/data' + path, options).then(function (res) {
+    return fetch(BASE + path, options).then(function (res) {
       return res.json().then(function (data) {
         if (!res.ok) throw new Error(data.error || 'HTTP ' + res.status);
         return data;
@@ -169,7 +180,7 @@ const script = () => `/* freepages.dev stored data: ${config.PUBLIC_URL}/docs */
   }
   var key = function (k) { return '/' + String(k).split('/').map(encodeURIComponent).join('/'); };
   var store = {
-    site: siteName(),
+    site: name,
     all: function () { return call('GET', '').then(function (r) { return r.data; }); },
     get: function (k, fallback) {
       return call('GET', key(k)).then(function (r) { return r.value; }, function () { return fallback; });
@@ -204,4 +215,4 @@ const script = () => `/* freepages.dev stored data: ${config.PUBLIC_URL}/docs */
 })();
 `;
 
-module.exports = { router, script, adminSite, WRITES_PER_MINUTE };
+module.exports = { router, siteRoutes, script, adminSite, WRITES_PER_MINUTE };

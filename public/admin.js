@@ -142,6 +142,7 @@ function siteRow(site) {
   let actions;
   if (site.takenDown) $('.site-name', tr).insertAdjacentHTML('beforeend', `<span class="chip">${t('admin.takenDownChip')}</span>`);
   if (site.toReview) $('.site-name', tr).insertAdjacentHTML('beforeend', `<span class="chip chip-danger spam-chip">${t('admin.reviewChip')}</span>`);
+  if (site.locked && !site.deletedAt) $('.site-name', tr).insertAdjacentHTML('beforeend', `<span class="chip lock-chip" title="${t('admin.lockTip')}">${t('admin.lockChip')}</span>`);
   if (site.hidden) $('.site-name', tr).insertAdjacentHTML('beforeend', `<span class="chip hidden-chip" title="${t(site.hiddenAuto ? 'admin.hiddenAutoTip' : 'admin.hiddenTip')}">${t(site.hiddenAuto ? 'admin.hiddenAutoChip' : 'admin.hiddenChip')}</span>`);
   // Sites waiting for review or hidden: one short line with the verdict, the
   // rest (Claude's words, the rules, what the owner would get) on a click.
@@ -158,6 +159,12 @@ function siteRow(site) {
     if (!site.toReview && !site.hidden) more.push([t('admin.hide'), 'hide']);
     more.push([t('row.rename'), 'rename']);
     if (!site.owner) more.push([t('row.newPw'), 'password']);
+    // The admin's own sites can have a password (only those, for now).
+    if (site.owner?.isAdmin) {
+      more.push('-');
+      if (site.locked) more.push([t('admin.lockCopy'), 'lock-copy'], [t('admin.lockChange'), 'lock'], [t('admin.lockRandom'), 'lock-random'], [t('admin.lockRemove'), 'unlock']);
+      else more.push([t('admin.lockSet'), 'lock'], [t('admin.lockRandom'), 'lock-random']);
+    }
     more.push('-', [t('row.delete'), 'delete', 'btn-danger']);
     // A site waiting for review: the two decisions come first.
     // A site the check already hid: keep it hidden, or it was not spam.
@@ -206,6 +213,21 @@ $('#site-rows').addEventListener('click', async (e) => {
       if (!next || slugify(next) === name) return;
       const result = await api(`/admin/sites/${site.id}/rename`, { method: 'POST', json: { name: next } });
       toast(t('admin.renamed', { name: result.name }));
+    } else if (el.dataset.action === 'lock-copy') {
+      return await copy(site.lockUrl);
+    } else if (el.dataset.action === 'lock' || el.dataset.action === 'lock-random') {
+      let json = { random: true };
+      if (el.dataset.action === 'lock') {
+        const password = await uiPrompt(t('admin.lockPrompt', { name }), '', { title: t('admin.lockTitle', { name }), ok: t('admin.lockOk'), placeholder: t('admin.lockPlaceholder') });
+        if (password === null) return;
+        json = { password };
+      }
+      const result = await api(`/admin/sites/${site.id}/lock`, { method: 'POST', json });
+      await uiAlert(t('admin.lockDone', { name, password: result.password }), { title: t('admin.lockTitle', { name }), value: result.url });
+    } else if (el.dataset.action === 'unlock') {
+      if (!(await uiConfirm(t('admin.lockRemoveConfirm', { name }), { title: t('admin.lockTitle', { name }), ok: t('admin.lockRemove') }))) return;
+      await api(`/admin/sites/${site.id}/lock`, { method: 'POST', json: { password: null } });
+      toast(t('admin.lockRemoved', { name }));
     } else if (el.dataset.action === 'password') {
       if (!(await uiConfirm(t('admin.resetConfirm', { name }), { title: t('admin.resetTitle'), ok: t('row.newPw') }))) return;
       const result = await api(`/admin/sites/${site.id}/reset-password`, { method: 'POST' });

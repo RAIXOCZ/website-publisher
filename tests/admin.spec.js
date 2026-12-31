@@ -454,3 +454,20 @@ test('every tab has its own address: reloading and going back stay on it', async
   // Nobody else gets these addresses.
   expect((await (await browser.newContext()).request.get('http://localhost:4317/admin/emails')).status()).toBe(404);
 });
+
+test('the admin sets a random password on an own site and copies the link with it', async ({ page }) => {
+  await login(page);
+  const name = unique('lockui');
+  await page.request.post('/api/sites', { headers: HEADERS, multipart: { name, f: { name: 'index.html', mimeType: 'text/html', buffer: Buffer.from('<h1>x</h1>') } } });
+  await page.reload();
+  await page.locator('.filter[data-for=sites]').fill(name);
+  const row = siteRow(page, name);
+  await rowAction(row, 'lock-random');
+  const link = page.locator('#ui-dialog .ui-value code');
+  await expect(link).toHaveText(new RegExp(`/${name}/\\?fp_password=[a-z2-9]{4}-[a-z2-9]{4}-[a-z2-9]{4}$`));
+  await page.locator('#ui-dialog [data-ui=ok]').click();
+  await expect(row.locator('.lock-chip')).toHaveText('heslo');
+  await row.locator('.more-btn').click();
+  await expect(row.locator('[data-action=lock-copy]')).toBeVisible();
+  await expect(row.locator('[data-action=unlock]')).toBeVisible();
+});
